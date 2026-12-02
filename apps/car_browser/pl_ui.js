@@ -36,7 +36,7 @@ function badge(v) {
     return { text: p.pending ? 'WAITING ' + p.pending : 'SENT ' + p.sent };
 }
 
-function draw(cv, G, t, v, page, summary, parked, video) {
+function draw(cv, G, t, v, page, summary, parked, video, tube) {
     cv.clear(t.bg);
     G.frame(cv, t, PAGES, PAGES.indexOf(page), [v.running && { text: 'TESTING' }, badge(v)]);
     const p = G.panel(cv, t, 20, G.TOP + 8, W - 40, G.BOTTOM - G.TOP - 16, 'Car Browser ' + (v.version || '') + ' - ' + page);
@@ -52,7 +52,15 @@ function draw(cv, G, t, v, page, summary, parked, video) {
         cv.fillRect(vx, vy, 640, 360, '#000000');
         const shown = video.draw(cv, vx, vy, 640, 360, 6);
         const vi = [];
-        if (vs.playing) vi.push(['Playing a 720p H.264 test clip, decoded on this head unit (' + Math.round((Date.now() - vs.started) / 1000) + ' s)', 'accent'], [shown ? 'Picture sent to the renderer.' : 'Renderer video path not ready: ' + JSON.stringify(video.gpuInfo()), shown ? 'dim' : 'warn']);
+        if (tube && tube.phase !== 'idle') {
+            vi.push([(tube.title || 'Video') + ' - ' + tube.phase + (tube.phase === 'playing' ? ' ' + Math.floor(tube.playingS / 60) + ':' + ('0' + tube.playingS % 60).slice(-2) : ''), 'accent']);
+            vi.push(['Received: sound ' + (tube.audioBytes / 1048576).toFixed(1) + ' MB, picture ' + (tube.videoBytes / 1048576).toFixed(1) + ' MB' + (tube.videoDone ? ' (all)' : ''), 'dim']);
+            if (tube.error) vi.push(['Error: ' + tube.error, 'warn']);
+            if (tube.player && tube.player.shown !== undefined) vi.push(['Last: ' + tube.player.shown + ' frames shown, ' + tube.player.dropped + ' dropped, CPU ' + tube.player.cpuCores + ' cores', 'dim']);
+            lines(cv, t, p.x + 20, p.y + 52, p.w - 40 - 660, items.concat(vi), 21, p.y + p.h - 8);
+            return;
+        }
+        if (vs.playing && !vs.external) vi.push(['Playing a 720p H.264 test clip, decoded on this head unit (' + Math.round((Date.now() - vs.started) / 1000) + ' s)', 'accent'], [shown ? 'Picture sent to the renderer.' : 'Renderer video path not ready: ' + JSON.stringify(video.gpuInfo()), shown ? 'dim' : 'warn']);
         else if (parked === false) vi.push(['Video only while parked.', 'warn']);
         else vi.push(['Open this page while parked to play the test clip (20 s).', 'dim']);
         const pr = vs.result && vs.result.player;

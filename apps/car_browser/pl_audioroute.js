@@ -159,7 +159,7 @@ async function tone(ctx, log, say) {
  * (1046) to the front sink (1024), playFile, and when stop() is called: disconnect our connection and put back what was
  * on the front sink before (e.g. CarPlay 266). Returns { ok, info, stop() }.
  */
-async function playRouted(ctx, log, file) {
+async function playRouted(ctx, log, file, onPlay) {
     const info = { file };
     const on1024 = (l) => ((l && l.listConnections) || []).filter((c) => c.sinkID === 1024).map((c) => c.sourceID);
     let cc = null, p = null, conn = null, prev = [];
@@ -167,7 +167,8 @@ async function playRouted(ctx, log, file) {
     try {
         cc = await ctx.signals.proxy(CC, '1');
         p = await ctx.signals.proxy(MP, 'OapGenericMedia');
-        try { await ctx.signals.on(p, 'playerState', (v) => { tl.push([Date.now(), short(v)]); }, log); } catch (e) { /* optional */ }
+        let fired = false;
+        try { await ctx.signals.on(p, 'playerState', (v) => { tl.push([Date.now(), short(v)]); if (!fired && onPlay && /STATE_PLAY/.test(short(v)) && info.t0) { fired = true; try { onPlay(); } catch (e) { /* ignore */ } } }, log); } catch (e) { /* optional */ }
         prev = on1024(await ctx.signals.call(cc, 'getListMainConnections', {}, 6000)).filter((x) => x !== 1046);
         const r = await ctx.signals.call(cc, 'connect', { sourceID: 1046, sinkID: 1024 }, 8000);
         conn = r && r.mainConnectionID; info.connect = short(r);

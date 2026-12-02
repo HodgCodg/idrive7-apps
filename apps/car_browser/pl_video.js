@@ -20,6 +20,14 @@ class Video {
         this.api = api; this.log = api.log;
         this.state = { playing: false, result: null, sentTo: null, gpu: null, started: 0, error: null };
     }
+    file() { return FILE; }
+    /** another player (pl_tube) is writing FILE: show it */
+    begin() { try { fs.unlinkSync(FILE); } catch (e) { /* none */ } this.state.playing = true; this.state.sentTo = null; this.state.started = Date.now(); this.state.external = true; }
+    end() {
+        this.state.playing = false; this.state.external = false;
+        const g = this.gpu();
+        if (g && g.ready && g.native) { const id = Buffer.alloc(4); id.writeUInt32LE(VID, 0); try { g._write(msg(MSG_DROP_VIDEO, id)); } catch (e) { /* ignore */ } }
+    }
     gpu() { const d = this.api.ctx.display; return d && d.gpu; }
     gpuInfo() { const g = this.gpu(); return g ? { native: !!g.native, ready: !!g.ready, connected: !!g.connected } : null; }
     _announce() {

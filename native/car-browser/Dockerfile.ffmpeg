@@ -5,7 +5,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends nasm curl xz-ut
 ARG FFV=6.1.2
 RUN curl -fsSL https://ffmpeg.org/releases/ffmpeg-$FFV.tar.xz | tar xJ -C /opt && cd /opt/ffmpeg-$FFV && \
     ./configure --prefix=/opt/ff --disable-everything --disable-programs --disable-doc --disable-network --disable-autodetect \
-      --enable-static --disable-shared --enable-pic --enable-avcodec --enable-avutil --disable-avformat --disable-avdevice --disable-avfilter --disable-swscale --enable-swresample --disable-postproc \
+      --enable-static --disable-shared --enable-pic --enable-avcodec --enable-avutil --enable-avformat --enable-demuxer=mov,matroska --disable-avdevice --disable-avfilter --disable-swscale --enable-swresample --disable-postproc \
       --enable-decoder=h264,vp9,vp8,opus,aac --enable-parser=h264,vp9,vp8,opus,aac \
       --extra-cflags="-march=x86-64 -msse4.2 -mtune=silvermont -O2" && \
     make -j"$(nproc)" && make install && rm -rf /opt/ffmpeg-$FFV
