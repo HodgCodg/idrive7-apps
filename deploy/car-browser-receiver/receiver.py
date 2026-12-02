@@ -88,7 +88,7 @@ def log(m):
 def sync_payload():
     """zero-touch: if the car runs an older payload than this checkout builds, push it (ota-push.py, signed, delta)"""
     global LAST_SYNC
-    if os.environ.get('CB_AUTO_OTA', '1') != '1' or time.time() - LAST_SYNC < 60:
+    if os.environ.get('CB_AUTO_OTA', '1') != '1' or os.path.exists(os.path.expanduser('~/.car-browser-ota/auto-push-off')) or time.time() - LAST_SYNC < 60:
         return
     LAST_SYNC = time.time()
     try:

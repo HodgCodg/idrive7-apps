@@ -1,0 +1,19 @@
+# Car Browser console: the web page with every control (http://<this host>:8776/). LAN + Tailscale only:
+# there is no login, so never forward this port to the internet.
+# Copy to /etc/systemd/system/car-browser-console.service, set User and the path, then: systemctl enable --now car-browser-console
+[Unit]
+Description=Car Browser console (web page with every control)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+User=<you>
+ExecStart=/usr/bin/python3 <repo>/deploy/car-browser-receiver/console.py
+# optional: a file holding the sudo password, so the page's "restart" links work without passwordless sudo
+#Environment=CB_SUDO_PASSFILE=<path>
+Environment=PYTHONDONTWRITEBYTECODE=1
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
