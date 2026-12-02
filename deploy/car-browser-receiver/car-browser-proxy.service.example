@@ -1,0 +1,15 @@
+# Car Browser proxy: answers the head unit's requests (YouTube search/play, web pages) over Tailscale.
+# Copy to /etc/systemd/system/car-browser-proxy.service, set User and the path, then: systemctl enable --now car-browser-proxy
+[Unit]
+Description=Car Browser proxy (YouTube and web for the head unit, over Tailscale)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+User=<you>
+ExecStart=/usr/bin/python3 <repo>/deploy/car-browser-receiver/proxy.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

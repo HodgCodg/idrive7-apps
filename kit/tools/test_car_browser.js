@@ -18,7 +18,7 @@ if (fs.existsSync(path.join(root, 'kit/runtime/locale.json'))) fs.copyFileSync(p
 process.on('exit', () => fs.rmSync(src, { recursive: true, force: true }));
 
 const ST = require(path.join(src, 'pl_selftest'));
-const UI = require(path.join(src, 'pl_ui'));
+const { App, PAGES } = require(path.join(src, 'pl_app'));
 const { PhoneHome } = require(path.join(src, 'phonehome'));
 const AR = require(path.join(src, 'pl_audioroute'));
 const G = require(path.join(src, 'kit/gauges'));
@@ -52,10 +52,16 @@ const get = (port, p, method) => new Promise((res, rej) => { const r = http.requ
     assert(calls.length >= 1 && calls[0][0] === 'playFile' && calls[0][3] === 44 + 88200 * 2 / 1, 'tone wav: ' + JSON.stringify(calls[0]));
     assert(Array.isArray(report.tone.attempts[0].timeline) && !fs.existsSync(calls[0][1]), 'tone file removed');
     assert(report.exec && Object.keys(report.exec).length >= 3, 'exec test');
-    UI.PAGES.forEach((p) => {
-        const cv = new Canvas(UI.W, UI.H);
+    const app = new App({ api: { parked: () => true, kick() {} }, bridge: { connected: () => true }, video: { state: {}, draw: () => false, gpuInfo: () => ({}) },
+        tube: { state: () => ({ phase: 'idle' }) }, G, ST, status: () => ({ code: 'test', report }), runTests() {}, soundTest() {}, videoTest() {} });
+    app.yt.results = [{ id: 'a', title: 'A video', channel: 'C', duration: 61 }];
+    app.web.doc = { url: 'https://x', title: 'T', items: [{ t: 'p', text: 'text' }, { t: 'a', text: 'link', href: 'https://y' }] };
+    PAGES.concat(['kb']).forEach((p) => {
+        const cv = new Canvas(1600, 520);
         cv.own = true;
-        UI.draw(cv, G, require(path.join(src, 'kit/themes')).theme('ice'), { report, version: 'test', phone: { pending: 1, sent: 0 } }, p, ST.summary, true);
+        if (p === 'kb') { app.page = 'YouTube'; app.edit = 'yt'; } else { app.page = p; app.edit = null; }
+        app.draw(cv, require(path.join(src, 'kit/themes')).theme('ice'));
+        assert(cv.n > 50, 'page ' + p + ' drew something');
     });
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-data-'));
     let ran = 0;

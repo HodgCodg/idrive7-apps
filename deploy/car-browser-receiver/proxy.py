@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+"""Car Browser proxy: does the network work the head unit asks for, as a proxy, and hands back DATA.
+
+The head unit cannot dial this host, so this collects its requests over Tailscale (the app's port 8774, /req long-poll)
+and answers them (/resp). Nothing is rendered here: the car lays out text and decodes video itself.
+
+  yt_search {q}      -> {results: [{id, title, channel, duration}]}
+  yt_play {id}       -> {ok}; then YouTube's original H.264 + AAC files are forwarded to /tube/* (yt-send.py)
+  web_get {url | q}  -> {url, title, items: [{t: 'h'|'p'|'a'|'li', text, href?}]}  (q: a DuckDuckGo search)
+
+Runs as a service (car-browser-proxy.service.example). The car is found like receiver.py finds it.
+"""
+import html, html.parser, http.client, importlib.util, json, os, re, subprocess, sys, threading, time, traceback
+import urllib.parse, urllib.request
+from datetime import datetime
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PORT = int(os.environ.get('CB_TUBE_PORT', '8774'))
+UA = 'CarBrowser/0.4 (in-car text browser; personal use)'
+
+
+def load(name, file):
+    spec = importlib.util.spec_from_file_location(name, os.path.join(HERE, file))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+receiver = load('receiver', 'receiver.py')
+ytsend = load('ytsend', 'yt-send.py')
+
+
+def log(m):
+    sys.stderr.write('%s %s\n' % (datetime.now().isoformat(timespec='seconds'), m))
+    sys.stderr.flush()
+
+
+# ---------------------------------------------------------------- YouTube
+def yt_search(q):
+    q = (q or '').strip() or 'music'
+    r = ytsend.ytdlp('--flat-playlist', '-J', 'ytsearch15:' + q)
+    data = json.loads(r.stdout or '{}')
+    out = []
+    for e in data.get('entries') or []:
+        if not e.get('id') or e.get('live_status') == 'is_live':
+            continue
+        out.append({'id': e['id'], 'title': e.get('title') or e['id'], 'channel': e.get('channel') or e.get('uploader') or '',
+                    'duration': int(e.get('duration') or 0)})
+    return {'q': q, 'results': out}
+
+
+def yt_play(host, vid, offset):
+    url = 'https://www.youtube.com/watch?v=' + vid
+    try:
+        title, files, v = ytsend.fetch(url, 720)
+        q = urllib.parse.urlencode({'title': title, 'offset': offset or 0})
+        ytsend.put(host, '/tube/audio?' + q, files['audio'], 'audio/mp4')
+        ytsend.put(host, '/tube/video', files['video'], 'video/mp4')
+    except BaseException as e:   # SystemExit from fetch included
+        log('yt_play %s failed: %s' % (vid, e))
+
+
+# ---------------------------------------------------------------- web pages as text
+class Text(html.parser.HTMLParser):
+    SKIP = {'script', 'style', 'noscript', 'svg', 'template', 'iframe', 'form', 'button', 'select', 'nav', 'footer', 'header', 'aside'}
+    BLOCK = {'p', 'div', 'section', 'article', 'br', 'tr', 'table', 'ul', 'ol', 'dd', 'dt', 'blockquote', 'pre', 'figcaption', 'main'}
+
+    def __init__(self, base):
+        super().__init__(convert_charrefs=True)
+        self.base = base; self.items = []; self.buf = []; self.kind = 'p'; self.skip = 0; self.link = None; self.title = ''; self.in_title = False
+
+    def flush(self):
+        t = re.sub(r'\s+', ' ', ''.join(self.buf)).strip()
+        if t:
+            self.items.append({'t': self.kind, 'text': t[:2000]})
+        self.buf = []; self.kind = 'p'
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag in self.SKIP:
+            self.skip += 1; return
+        if tag == 'title':
+            self.in_title = True; return
+        if self.skip:
+            return
+        if tag in ('h1', 'h2', 'h3', 'h4'):
+            self.flush(); self.kind = 'h'
+        elif tag == 'li':
+            self.flush(); self.kind = 'li'
+        elif tag in self.BLOCK:
+            self.flush()
+        elif tag == 'a' and a.get('href') and not a['href'].startswith(('javascript:', '#', 'mailto:')):
+            self.flush(); self.link = {'href': urllib.parse.urljoin(self.base, a['href']), 'buf': []}
+
+    def handle_endtag(self, tag):
+        if tag in self.SKIP:
+            self.skip = max(0, self.skip - 1); return
+        if tag == 'title':
+            self.in_title = False; return
+        if self.skip:
+            return
+        if tag == 'a' and self.link:
+            t = re.sub(r'\s+', ' ', ''.join(self.link['buf'])).strip()
+            if t:
+                self.items.append({'t': 'a', 'text': t[:300], 'href': self.link['href']})
+            self.link = None
+        elif tag in ('h1', 'h2', 'h3', 'h4', 'li') or tag in self.BLOCK:
+            self.flush()
+
+    def handle_data(self, d):
+        if self.in_title:
+            self.title += d; return
+        if self.skip:
+            return
+        (self.link['buf'] if self.link else self.buf).append(d)
+
+
+def fetch_url(url):
+    req = urllib.request.Request(url, headers={'User-Agent': UA, 'Accept-Language': 'en-US,en;q=0.8'})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        ctype = r.headers.get('Content-Type', '')
+        body = r.read(6_000_000)
+        cs = r.headers.get_content_charset() or 'utf-8'
+        return r.geturl(), ctype, body.decode(cs, 'replace')
+
+
+def web_get(url=None, q=None):
+    if q:
+        url = 'https://lite.duckduckgo.com/lite/?' + urllib.parse.urlencode({'q': q})
+    if not re.match(r'^https?://', url or ''):
+        url = 'https://' + (url or '')
+    final, ctype, body = fetch_url(url)
+    if 'html' not in ctype and 'xml' not in ctype:
+        return {'url': final, 'title': final, 'items': [{'t': 'p', 'text': 'This is not a web page (%s).' % ctype}]}
+    p = Text(final)
+    p.feed(body); p.flush()
+    items = p.items
+    if q:   # DuckDuckGo results: the result links (their redirect unwrapped) and the snippets after them
+        out = []; started = False
+        for it in items:
+            if it['t'] == 'a':
+                h = it['href']
+                m = re.search(r'[?&]uddg=([^&]+)', h)
+                if not m:
+                    continue
+                h = urllib.parse.unquote(m.group(1))
+                if 'duckduckgo.com' in h or 'duckduckgo.com/y.js' in h:
+                    continue
+                started = True
+                out.append(dict(it, href=h))
+            elif started and len(it['text']) > 40 and not re.match(r'^(https?://|www\.)', it['text']):
+                out.append(dict(it, t='p'))
+        items = out
+        p.title = 'Search: ' + q
+    # merge runs of short link-only lines (menus) out of the way: keep the first 600 items
+    return {'url': final, 'title': html.unescape(p.title.strip()) or final, 'items': items[:600]}
+
+
+# ---------------------------------------------------------------- the loop
+def answer(host, req):
+    kind = req.get('kind')
+    try:
+        if kind == 'yt_search':
+            out = yt_search(req.get('q'))
+        elif kind == 'yt_play':
+            threading.Thread(target=yt_play, args=(host, req['id'], req.get('offset')), daemon=True).start()
+            out = {'ok': True}
+        elif kind == 'web_get':
+            out = web_get(req.get('url'), req.get('q'))
+        else:
+            out = {'error': 'unknown request ' + str(kind)}
+    except Exception as e:
+        log('%s failed: %s' % (kind, traceback.format_exc(limit=2)))
+        out = {'error': str(e)[:300]}
+    try:
+        c = http.client.HTTPConnection(host, PORT, timeout=30)
+        c.request('POST', '/resp?id=%s' % req['id'], json.dumps(out), {'Content-Type': 'application/json'})
+        c.getresponse().read()
+    except Exception as e:
+        log('answer %s: %s' % (kind, e))
+    log('%s %s -> %s' % (kind, json.dumps({k: v for k, v in req.items() if k not in ('id', 'kind')})[:120], 'error ' + out['error'] if 'error' in out else 'ok'))
+
+
+def find_car():
+    """the app's port 8774 answering anything at all (a tailnet peer named like the car, or the CB_CAR hint)"""
+    for c in receiver.candidates():
+        host = urllib.parse.urlparse(c).hostname
+        try:
+            cn = http.client.HTTPConnection(host, PORT, timeout=6)
+            cn.request('GET', '/')
+            cn.getresponse().read()
+            return host
+        except Exception:
+            continue
+    raise RuntimeError('Car Browser is not reachable on port %d (car asleep or app closed)' % PORT)
+
+
+def main():
+    host = None; state = None
+    while True:
+        try:
+            if not host:
+                host = find_car()
+            c = http.client.HTTPConnection(host, PORT, timeout=40)
+            c.request('GET', '/req?wait=25')
+            reqs = json.loads(c.getresponse().read() or b'[]')
+            if state != 'ok':
+                log('car %s connected' % host); state = 'ok'
+            for r in reqs:
+                threading.Thread(target=answer, args=(host, r), daemon=True).start()
+        except (Exception, SystemExit) as e:
+            if state != 'down':
+                log('car not reachable (%s)' % e); state = 'down'
+            host = None
+            time.sleep(10)
+
+
+if __name__ == '__main__':
+    main()
