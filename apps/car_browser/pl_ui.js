@@ -3,7 +3,7 @@
  * ui.js - Car Browser's screen: a status page while the app is only a self-test.
  */
 const W = 1600, H = 520;
-const PAGES = ['Summary', 'Audio', 'Network'];
+const PAGES = ['Summary', 'Audio', 'Network', 'Video'];
 
 function wrap(cv, s, w, size) {
     const words = String(s).split(' '), out = [];
@@ -36,7 +36,7 @@ function badge(v) {
     return { text: p.pending ? 'WAITING ' + p.pending : 'SENT ' + p.sent };
 }
 
-function draw(cv, G, t, v, page, summary, parked) {
+function draw(cv, G, t, v, page, summary, parked, video) {
     cv.clear(t.bg);
     G.frame(cv, t, PAGES, PAGES.indexOf(page), [v.running && { text: 'TESTING' }, badge(v)]);
     const p = G.panel(cv, t, 20, G.TOP + 8, W - 40, G.BOTTOM - G.TOP - 16, 'Car Browser ' + (v.version || '') + ' - ' + page);
@@ -47,6 +47,20 @@ function draw(cv, G, t, v, page, summary, parked) {
     items.push(['This build only checks what the head unit can do (sound, network, decoders) and reports it to the owner by itself. The browser comes next.', 'dim']);
     if (v.payload) items.push(['Code: ' + (v.payload.kind === 'ota' ? 'over-the-air ' + v.payload.content : 'built in') + (v.payload.pending ? ' (new, proving itself)' : ''), 'dim']);
     if (parked != null) items.push([parked ? 'Parked.' : 'Car is moving: the browser will be blocked while driving.', parked ? 'dim' : 'warn']);
+    if (page === 'Video' && video) {
+        const vs = video.state, vx = p.x + p.w - 20 - 640, vy = p.y + 48;
+        cv.fillRect(vx, vy, 640, 360, '#000000');
+        const shown = video.draw(cv, vx, vy, 640, 360, 6);
+        const vi = [];
+        if (vs.playing) vi.push(['Playing a 720p H.264 test clip, decoded on this head unit (' + Math.round((Date.now() - vs.started) / 1000) + ' s)', 'accent'], [shown ? 'Picture sent to the renderer.' : 'Renderer video path not ready: ' + JSON.stringify(video.gpuInfo()), shown ? 'dim' : 'warn']);
+        else if (parked === false) vi.push(['Video only while parked.', 'warn']);
+        else vi.push(['Open this page while parked to play the test clip (20 s).', 'dim']);
+        const pr = vs.result && vs.result.player;
+        if (pr) vi.push(['Last run: ' + (pr.ok ? pr.frames + ' frames, ' + pr.fps + ' fps, ' + pr.w + 'x' + pr.h + ', CPU ' + pr.cpuCores + ' cores, late ' + pr.late : 'FAILED ' + (pr.err || JSON.stringify(pr).slice(0, 200))), pr.ok ? 'text' : 'warn']);
+        if (vs.result && vs.result.codecs && vs.result.codecs.decoders) vi.push(['Decoders: ' + Object.keys(vs.result.codecs.decoders).filter((k) => vs.result.codecs.decoders[k]).join(', '), 'dim']);
+        lines(cv, t, p.x + 20, p.y + 52, p.w - 40 - 660, items.concat(vi), 21, p.y + p.h - 8);
+        return;
+    }
     const rows = summary(v.report, page);
     lines(cv, t, p.x + 20, p.y + 52, p.w - 40, items.concat(rows), 21, p.y + p.h - 8);
 }

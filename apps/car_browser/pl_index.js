@@ -9,6 +9,7 @@
 const UI = require('./pl_ui');
 const ST = require('./pl_selftest');
 const AR = require('./pl_audioroute');
+const { Video } = require('./pl_video');
 const fs = require('fs');
 const path = require('path');
 
@@ -34,11 +35,19 @@ function create(api) {
     const state = { running: false, step: '', report: null, version, note: '', payload: api.payloadInfo() };
     let page = UI.PAGES[0];
     let stopped = false;
+    const video = new Video(api);
+    // the Video page plays the test clip by itself while parked (the buttons are fixed by the Store install)
+    const enterPage = () => {
+        if (page !== 'Video' || video.state.playing || api.parked() === false) return;
+        if (video.state.result && Date.now() - video.state.finished < 5000) return;
+        video.start(20, (res) => { video.state.finished = Date.now(); home.save('video-' + res.when.replace(/[:.]/g, '-') + '.json', { kind: 'car-browser-video', version, payload: api.payloadInfo(), video: res }); repaint(); });
+        repaint();
+    };
 
     const render = async () => {
         if (stopped) return;
         const cv = ctx.canvas(UI.W, UI.H) || new kit.Canvas(UI.W, UI.H);
-        UI.draw(cv, kit.G, ctx.theme(), Object.assign({ phone: home.view() }, state), page, ST.summary, api.parked());
+        UI.draw(cv, kit.G, ctx.theme(), Object.assign({ phone: home.view() }, state), page, ST.summary, api.parked(), video);
         await ctx.ui.image('MAIN_GFX', cv);
     };
     const repaint = () => api.kick();
@@ -81,9 +90,9 @@ function create(api) {
         click(name) {
             if (name === 'BTN_RUN') return run('button');
             if (name === 'BTN_SOUND') return sound();
-            if (name === 'BTN_PAGE') { page = UI.PAGES[(UI.PAGES.indexOf(page) + 1) % UI.PAGES.length]; return render(); }
+            if (name === 'BTN_PAGE') { page = UI.PAGES[(UI.PAGES.indexOf(page) + 1) % UI.PAGES.length]; enterPage(); return render(); }
         },
-        tab(i) { if (UI.PAGES[i]) page = UI.PAGES[i]; return render(); },
+        tab(i) { if (UI.PAGES[i]) page = UI.PAGES[i]; enterPage(); return render(); },
         run,   // the server's /cb/run
         start() { return run('app start'); },
         stop() { stopped = true; },

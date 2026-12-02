@@ -16,6 +16,7 @@ ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
 APP = os.environ.get('CB_PAYLOAD_DIR', os.path.join(ROOT, 'apps', 'car_browser'))   # CB_PAYLOAD_DIR: tests only
 SHELL_SRC = os.path.join(ROOT, 'apps', 'car_browser', 'main.js')
 NATIVE = os.environ.get('CB_NATIVE_DIR', os.path.join(ROOT, 'native', 'car-browser', 'out'))
+ASSETS = os.environ.get('CB_ASSETS_DIR', os.path.join(os.path.dirname(NATIVE), 'assets'))   # test media (native/car-browser/make_assets.sh)
 KEY = os.environ.get('CB_OTA_KEY', os.path.expanduser('~/.car-browser-ota/ota-private.pem'))
 
 spec = importlib.util.spec_from_file_location('receiver', os.path.join(HERE, 'receiver.py'))
@@ -39,6 +40,9 @@ def build():
     if os.path.isdir(NATIVE):
         for n in sorted(os.listdir(NATIVE)):
             files.append(('bin/' + n, os.path.join(NATIVE, n), '755'))
+    if os.path.isdir(ASSETS):
+        for n in sorted(os.listdir(ASSETS)):
+            files.append(('assets/' + n, os.path.join(ASSETS, n), '644'))
     entries = []
     for name, path, mode in files:
         b = open(path, 'rb').read()
