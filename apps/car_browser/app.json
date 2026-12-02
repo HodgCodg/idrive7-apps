@@ -1,0 +1,99 @@
+{
+  "id": "car_browser",
+  "title": "Car Browser",
+  "description": "Web browser and YouTube for the head unit. 0.1: self-test that checks what the head unit can do (sound, network, decoders) and reports to the owner",
+  "version": "0.1.0",
+  "vendor": "custom",
+  "loggingId": "OAB2",
+  "iconGlyph": "WWW",
+  "signals": {
+    "de.bmw.infotainment.vehicle.Vehicle2": {
+      "statusCarSpeed2": "rs"
+    }
+  },
+  "screens": [
+    {
+      "name": "MAIN",
+      "kind": "canvas",
+      "title": "Car Browser",
+      "buttons": [
+        [
+          "BTN_RUN",
+          "Run tests again"
+        ],
+        [
+          "BTN_PAGE",
+          "Next page"
+        ],
+        [
+          "BTN_UPLOAD",
+          "Send now"
+        ],
+        [
+          "BTN_SETTINGS",
+          "Settings"
+        ]
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "key": "upload",
+      "label": "Send reports to the owner (Tailscale)",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "theme",
+      "label": "Colour theme",
+      "type": "choice",
+      "default": "ice",
+      "options": [
+        [
+          "ice",
+          "Ice White"
+        ],
+        [
+          "m_red",
+          "M Red"
+        ],
+        [
+          "amber",
+          "Night Amber"
+        ]
+      ]
+    },
+    {
+      "key": "layout",
+      "label": "Screen layout",
+      "type": "choice",
+      "default": "full",
+      "options": [
+        [
+          "full",
+          "Full screen"
+        ],
+        [
+          "standard",
+          "Standard"
+        ]
+      ]
+    },
+    {
+      "key": "renderer",
+      "label": "Renderer",
+      "type": "choice",
+      "default": "auto",
+      "options": [
+        [
+          "auto",
+          "GPU 60 fps (default)"
+        ],
+        [
+          "software",
+          "Software"
+        ]
+      ]
+    }
+  ]
+}

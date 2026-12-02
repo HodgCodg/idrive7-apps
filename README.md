@@ -48,3 +48,8 @@ steering column switch.
 A fork of [cauliflowermossgrape/idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps)
 (MIT, see [LICENSE](LICENSE)), which provides the kit, the build and the other apps. Its original
 README is [README.idrive7-apps.md](README.idrive7-apps.md).
+
+## Other apps in this repo
+
+- **Car Browser** (`apps/car_browser`): web browser and YouTube that run on the head unit itself. 0.1.0 is a
+  self-test that checks what the unit can do and reports to the owner. Test: `node kit/tools/test_car_browser.js`.

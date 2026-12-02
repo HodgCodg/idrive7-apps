@@ -1,0 +1,16 @@
+# Copy to /etc/systemd/system/car-browser-receiver.service and fill in the three <...> values locally.
+# Do not commit the filled-in copy: it holds your user, your paths and the car's tailnet address.
+[Unit]
+Description=Car Browser report puller (pulls from the head unit over Tailscale)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+User=<your user>
+Environment=CB_CAR=http://<car tailnet address>:8773
+ExecStart=/usr/bin/python3 <path to this repo>/deploy/car-browser-receiver/receiver.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
