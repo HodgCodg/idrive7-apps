@@ -1,0 +1,11 @@
+# A minimal, decode-only FFmpeg for the head unit (its own libavcodec has only AAC). Static, for linking into cbplay.
+# LGPL-2.1+ (no --enable-gpl). x86 asm on: AVX paths are chosen at run time, so the unit's no-AVX CPU is fine.
+FROM cbbuild:18.04-av
+RUN apt-get update && apt-get install -y --no-install-recommends nasm curl xz-utils ca-certificates && rm -rf /var/lib/apt/lists/*
+ARG FFV=6.1.2
+RUN curl -fsSL https://ffmpeg.org/releases/ffmpeg-$FFV.tar.xz | tar xJ -C /opt && cd /opt/ffmpeg-$FFV && \
+    ./configure --prefix=/opt/ff --disable-everything --disable-programs --disable-doc --disable-network --disable-autodetect \
+      --enable-static --disable-shared --enable-pic --enable-avcodec --enable-avutil --disable-avformat --disable-avdevice --disable-avfilter --disable-swscale --enable-swresample --disable-postproc \
+      --enable-decoder=h264,vp9,vp8,opus,aac --enable-parser=h264,vp9,vp8,opus,aac \
+      --extra-cflags="-march=x86-64 -msse4.2 -mtune=silvermont -O2" && \
+    make -j"$(nproc)" && make install && rm -rf /opt/ffmpeg-$FFV

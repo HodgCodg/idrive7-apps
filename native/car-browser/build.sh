@@ -5,11 +5,12 @@
 set -eu
 cd "$(dirname "$0")"
 docker image inspect cbbuild:18.04-av >/dev/null 2>&1 || docker build -q -t cbbuild:18.04-av .
+docker image inspect cbbuild:ff >/dev/null 2>&1 || docker build -q -t cbbuild:ff -f Dockerfile.ffmpeg .
 mkdir -p out
-docker run --rm -u "$(id -u):$(id -g)" -v "$PWD":/w -w /w cbbuild:18.04-av sh -c '
+docker run --rm -u "$(id -u):$(id -g)" -v "$PWD":/w -w /w cbbuild:ff sh -c '
   for f in src/*.c; do
     n=$(basename "$f" .c)
-    libs=$(sed -n "s#^// LIBS: ##p" "$f")
+    libs=$(sed -n "s#^// LIBS: \([^(]*\).*#\1#p" "$f")
     gcc -O2 -Wall -Wextra -march=x86-64 -msse4.2 -mtune=silvermont -fstack-protector-strong -D_FORTIFY_SOURCE=2 -s "$f" -o "out/$n" \
         -Wl,--dynamic-linker=/lib/ld-linux-x86-64.so.2 $libs -ldl -lpthread
   done'

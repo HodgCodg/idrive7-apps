@@ -3,7 +3,7 @@
  *   cbplay <in.h264> <frame file /dev/shm/mgu-video-NAME> <seconds> [fps]
  * Prints one JSON line of statistics at the end (frames, decode ms, CPU, sizes, luma mean/var of a mid frame).
  * --codecs: which decoders this libavcodec has. */
-// LIBS: -lavcodec -lavutil
+// LIBS: -I/opt/ff/include /opt/ff/lib/libavcodec.a /opt/ff/lib/libswresample.a /opt/ff/lib/libavutil.a -lm   (our own static FFmpeg: the unit's libavcodec has only AAC)
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
