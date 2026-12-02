@@ -15,16 +15,36 @@ import urllib.request
 from datetime import datetime
 from urllib.parse import quote
 
-CAR = os.environ.get('CB_CAR')   # http://<car's tailnet address>:8773, set in the service's environment, never committed
-if not CAR:
-    sys.exit('CB_CAR is not set (http://<car tailnet address>:8773)')
+CAR = os.environ.get('CB_CAR')   # http://<car's tailnet address>:8773 (optional hint; the car is also found by name), never committed
+PORT = int(os.environ.get('CB_PORT', '8773'))
+NAME = os.environ.get('CB_NAME', 'mgu')   # the car's tailnet host name starts with this (a re-registered car becomes mgu-1, mgu-2, ...)
 OUT = os.environ.get('CB_OUT', os.path.expanduser('~/car-browser-reports'))
 PULL_S = int(os.environ.get('CB_PULL_S', '20'))
 
 
+TIMEOUT = 30
+GOOD = None   # the address that worked last, tried first
+
+
+def candidates():
+    """the hinted address first, then every tailnet peer named like the car, most recently seen first"""
+    out = [CAR] if CAR else []
+    try:
+        import subprocess
+        peers = json.loads(subprocess.check_output(['tailscale', 'status', '--json'], timeout=10)).get('Peer', {}).values()
+        cars = sorted((p for p in peers if p.get('HostName', '').lower().startswith(NAME) and p.get('TailscaleIPs')), key=lambda p: p.get('LastSeen', ''), reverse=True)
+        out += ['http://%s:%d' % (p['TailscaleIPs'][0], PORT) for p in cars]
+    except Exception:
+        pass
+    if GOOD:
+        out.insert(0, GOOD)
+    seen = []
+    return [c for c in out if not (c in seen or seen.append(c))]
+
+
 def get(path, method='GET'):
     req = urllib.request.Request(CAR + path, method=method, data=b'' if method == 'POST' else None)
-    return urllib.request.urlopen(req, timeout=30).read()
+    return urllib.request.urlopen(req, timeout=TIMEOUT).read()
 
 
 def save(name, body):
@@ -58,13 +78,22 @@ def pull_once():
 
 
 def main():
+    global CAR, GOOD, TIMEOUT
     state = None
     while True:
-        try:
-            pull_once()
-            now = 'ok'
-        except Exception as e:  # car off / asleep / app not open: quiet until it changes
-            now = 'unreachable (%s)' % (getattr(e, 'reason', None) or e)
+        now = None
+        for cand in candidates():
+            CAR = cand
+            TIMEOUT = 30 if cand == GOOD else 6   # a known-good address gets patience, a guess is quick
+            try:
+                pull_once()
+                now = 'ok'
+                GOOD = cand
+                break
+            except Exception as e:  # car off / asleep / app not open: try the next, quiet until it changes
+                now = 'unreachable (%s)' % (getattr(e, 'reason', None) or e)
+        if now is None:
+            now = 'no car found on the tailnet'
         if now != state:
             sys.stderr.write('%s car %s: %s\n' % (datetime.now().isoformat(timespec='seconds'), CAR, now))
             state = now
