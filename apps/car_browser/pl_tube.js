@@ -31,7 +31,7 @@ class Tube {
     reset() {
         this.stop('new video');
         try { fs.readdirSync(DIR).forEach((f) => fs.unlinkSync(path.join(DIR, f))); } catch (e) { try { fs.mkdirSync(DIR); } catch (e2) { /* exists */ } }
-        Object.assign(this.s, { phase: 'receiving', audioBytes: 0, videoBytes: 0, videoDone: false, wav: null, player: null, audio: null, error: null, started: 0 });
+        Object.assign(this.s, { phase: 'receiving', audioBytes: 0, videoBytes: 0, videoDone: false, wav: null, audioFile: null, audioMode: null, player: null, audio: null, error: null, started: 0 });
     }
 
     /** stream a request body into a file; resolves with its size */
@@ -58,15 +58,10 @@ class Tube {
             this.note('receiving audio for "' + this.s.title + '"');
             this.receive(req, f, 'audioBytes').then(() => {
                 send(200, { ok: true, bytes: this.s.audioBytes });
-                this.note('audio received (' + (this.s.audioBytes / 1048576).toFixed(1) + ' MB), converting');
-                cp.execFile(BIN, ['wav', f, path.join(DIR, 'audio.wav')], { timeout: 120000, maxBuffer: 1 << 20 }, (err, out) => {
-                    let r = null; try { r = JSON.parse(String(out).trim().split('\n').pop()); } catch (e) { r = { ok: false, err: String(err || out) }; }
-                    this.s.wav = r;
-                    if (!r.ok) { this.s.error = 'audio: ' + r.err; this.s.phase = 'failed'; return this.note('audio conversion failed: ' + r.err); }
-                    try { fs.chmodSync(path.join(DIR, 'audio.wav'), 0o644); fs.chmodSync(DIR, 0o755); } catch (e) { /* ignore */ }
-                    this.note('audio ready: ' + r.seconds + ' s in ' + r.ms + ' ms');
-                    this.maybeStart();
-                });
+                try { fs.chmodSync(f, 0o644); fs.chmodSync(DIR, 0o755); } catch (e) { /* ignore */ }
+                this.s.audioFile = f;
+                this.note('audio received (' + (this.s.audioBytes / 1048576).toFixed(1) + ' MB)');
+                this.maybeStart();
             }).catch((e) => send(500, { error: String(e) }));
             return;
         }
@@ -89,7 +84,7 @@ class Tube {
 
     maybeStart() {
         const s = this.s;
-        if (s.phase !== 'receiving' || !s.wav || !s.wav.ok) return;
+        if (s.phase !== 'receiving' || !s.audioFile) return;
         if (!(s.videoDone || s.videoBytes >= START_BYTES)) return;
         if (this.api.parked() === false) { s.phase = 'waiting: parked only'; return this.note('not parked: not playing'); }
         s.phase = 'starting';
@@ -117,12 +112,30 @@ class Tube {
         const r = await Promise.race([readyP, new Promise((x) => setTimeout(() => x(null), 20000))]);
         if (!r) throw new Error('player not ready in 20 s');
         this.note('first picture ' + r.slice(6) + ', starting sound');
-        // sound: the picture starts when BMW's player reports PLAY (it takes ~0.75 s), or after 3 s whatever happens
+        // sound: the picture starts when BMW's player reports PLAY (~0.75 s after the call). First the original file
+        // (BMW's player plays music files; no conversion, no RAM); if it does not reach PLAY in 3.5 s, a WAV (proven).
         let went = false;
         const go = (why) => { if (went || !this.proc) return; went = true; s.started = Date.now(); s.phase = 'playing'; try { this.proc.stdin.write('go ' + (s.offsetMs || 0) + '\n'); } catch (e) { /* ended */ } this.note('picture started (' + why + ')'); };
-        this.route = await AR.playRouted(this.api.ctx, this.log, path.join(DIR, 'audio.wav'), () => go('player PLAY'));
+        this.route = await AR.playRouted(this.api.ctx, this.log, s.audioFile, () => go('player PLAY, original file'));
         s.audio = this.route.info;
-        setTimeout(() => go('no PLAY in 3 s'), 3000);
+        await new Promise((r) => setTimeout(r, 3500));
+        if (!went && this.proc) {
+            this.note('player did not start the original file: converting to WAV');
+            try { s.audioOriginal = await this.route.stop(); } catch (e) { /* ignore */ }
+            this.route = null;
+            const wav = path.join(DIR, 'audio.wav');
+            s.wav = await new Promise((res) => cp.execFile(BIN, ['wav', s.audioFile, wav], { timeout: 180000, maxBuffer: 1 << 20 }, (err, out) => {
+                try { res(JSON.parse(String(out).trim().split('\n').pop())); } catch (e) { res({ ok: false, err: String(err || out) }); }
+            }));
+            if (!s.wav.ok) throw new Error('audio: ' + s.wav.err);
+            try { fs.chmodSync(wav, 0o644); } catch (e) { /* ignore */ }
+            this.note('WAV ready: ' + s.wav.seconds + ' s in ' + s.wav.ms + ' ms');
+            if (!this.proc) return;
+            s.audioMode = 'wav';
+            this.route = await AR.playRouted(this.api.ctx, this.log, wav, () => go('player PLAY, WAV'));
+            s.audio = this.route.info;
+            setTimeout(() => go('no PLAY in 3 s'), 3000);
+        } else s.audioMode = 'original';
     }
 
     async stop(why) {

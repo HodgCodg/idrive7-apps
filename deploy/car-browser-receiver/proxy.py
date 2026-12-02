@@ -50,13 +50,34 @@ def yt_search(q):
 
 
 def yt_play(host, vid, offset):
+    """audio file first (small, the player needs all of it), then the video track forwarded AS IT DOWNLOADS (chunked)"""
     url = 'https://www.youtube.com/watch?v=' + vid
     try:
-        title, files, v = ytsend.fetch(url, 720)
-        q = urllib.parse.urlencode({'title': title, 'offset': offset or 0})
-        ytsend.put(host, '/tube/audio?' + q, files['audio'], 'audio/mp4')
-        ytsend.put(host, '/tube/video', files['video'], 'video/mp4')
-    except BaseException as e:   # SystemExit from fetch included
+        info = json.loads(ytsend.ytdlp('-J', url).stdout)
+        fmts = info.get('formats', [])
+        vs = [f for f in fmts if (f.get('vcodec') or '').startswith('avc1') and f.get('acodec') in (None, 'none') and (f.get('height') or 0) <= 720 and (f.get('fps') or 30) <= 30]
+        aus = [f for f in fmts if (f.get('acodec') or '').startswith('mp4a') and f.get('vcodec') in (None, 'none')]
+        if not vs or not aus:
+            raise RuntimeError('no H.264 + AAC formats')
+        v = max(vs, key=lambda f: ((f.get('height') or 0), (f.get('tbr') or 0)))
+        a = max(aus, key=lambda f: (f.get('abr') or 0))
+        d = os.path.join(ytsend.CACHE, vid); os.makedirs(d, exist_ok=True)
+        ap = os.path.join(d, 'audio.' + a['ext'])
+        if not os.path.exists(ap):
+            r = ytsend.ytdlp('-f', a['format_id'], '-o', ap, url)
+            if r.returncode or not os.path.exists(ap):
+                raise RuntimeError('audio download: ' + r.stderr[-300:])
+        q = urllib.parse.urlencode({'title': info.get('title', vid), 'offset': offset or 0})
+        ytsend.put(host, '/tube/audio?' + q, ap, 'audio/mp4')
+        p = subprocess.Popen([ytsend.YTDLP, '--js-runtimes', 'node', '--no-warnings', '-q', '-f', v['format_id'], '-o', '-', url], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        c = http.client.HTTPConnection(host, PORT, timeout=600)
+        chunks = iter(lambda: p.stdout.read(256 * 1024), b'')
+        t0 = time.time()
+        c.request('PUT', '/tube/video', body=chunks, headers={'Content-Type': 'video/mp4'}, encode_chunked=True)
+        body = c.getresponse().read().decode()
+        p.wait(timeout=30)
+        log('yt_play %s: video forwarded in %.0f s: %s' % (vid, time.time() - t0, body[:120]))
+    except BaseException as e:   # SystemExit included
         log('yt_play %s failed: %s' % (vid, e))
 
 
