@@ -43,15 +43,28 @@ async function probe(ctx, log, waitMs) {
 }
 
 /** read-only: the audio manager's own lists. Known community route: source 287 (CarLifeMedia) -> sink 1024 (MediaSink_Front) */
+const CC = 'org.genivi.am.commandinterface.CommandControl';
+function rows(r, key, idKey) {
+    const l = r && r[key];
+    return Array.isArray(l) ? l.map((x) => [x[idKey], x.name, x.availability && x.availability.availability ? String(x.availability.availability).replace('A_', '') : undefined, x.sourceClassID !== undefined ? x.sourceClassID : x.sinkClassID]) : null;
+}
 async function manager(ctx, log) {
     const out = { methods: {} };
     let p;
-    try { p = await ctx.signals.proxy('org.genivi.am.commandinterface.CommandControl', '1'); } catch (e) { out.error = 'proxy: ' + e; return out; }
+    try { p = await ctx.signals.proxy(CC, '1'); } catch (e) { out.error = 'proxy: ' + e; return out; }
+    const raw = {};
     for (const m of ['getListMainSources', 'getListMainSinks', 'getListMainConnections', 'getVolume']) {
-        try { out.methods[m] = short(await ctx.signals.call(p, m, {}, 6000)); } catch (e) { out.methods[m] = 'ERR ' + String((e && e.message) || e); }
+        try { raw[m] = await ctx.signals.call(p, m, {}, 6000); out.methods[m] = 'ok'; } catch (e) { out.methods[m] = 'ERR ' + String((e && e.message) || e); }
     }
-    const src = out.methods.getListMainSources || '', snk = out.methods.getListMainSinks || '';
-    out.has287 = /\b287\b/.test(src); out.has1024 = /\b1024\b/.test(snk);
+    out.sources = rows(raw.getListMainSources, 'listMainSources', 'sourceID');
+    out.sinks = rows(raw.getListMainSinks, 'listMainSinks', 'sinkID');
+    out.connections = raw.getListMainConnections ? short(raw.getListMainConnections) : null;
+    out.volume = raw.getVolume ? short(raw.getVolume) : null;
+    if (!out.sources && raw.getListMainSources) out.sourcesRaw = short(raw.getListMainSources);
+    if (!out.sinks && raw.getListMainSinks) out.sinksRaw = short(raw.getListMainSinks);
+    out.has287 = !!(out.sources && out.sources.some((r) => r[0] === 287));
+    out.has1046 = !!(out.sources && out.sources.some((r) => r[0] === 1046));
+    out.has1024 = !!(out.sinks && out.sinks.some((r) => r[0] === 1024));
     try { p.shutdown && p.shutdown(); } catch (e) { /* ignore */ }
     return out;
 }
@@ -73,26 +86,59 @@ function places(ctx) {
     return [path.join(ctx.dataDir, 'tone.wav'), '/dev/shm/car-browser-tone.wav', '/tmp/car-browser-tone.wav', '/var/opt/hdshare/car-browser-tone.wav'];
 }
 
+/** one playFile with a timeline of the player's state changes, so "OK" can be told from "played" */
+async function playOnce(ctx, log, p, f, data, tl, say) {
+    const a = { path: f };
+    try { fs.writeFileSync(f, data); fs.chmodSync(f, 0o644); a.written = true; } catch (e) { a.written = e.code || String(e); return a; }
+    const t0 = Date.now();
+    tl.length = 0;
+    try {
+        if (say) say('Playing ' + f);
+        const r = await ctx.signals.call(p, 'playFile', { path: f, languageCode: 0 }, 8000);
+        a.reply = short(r);
+    } catch (e) { a.error = String((e && e.message) || e); }
+    await wait(3500);
+    a.timeline = tl.map((x) => [x[0] - t0, x[1]]);
+    a.played = tl.some((x) => /PLAY/.test(x[1]));
+    try { fs.unlinkSync(f); } catch (e) { /* ignore */ }
+    return a;
+}
+
 async function tone(ctx, log, say) {
     const res = { when: new Date().toISOString(), attempts: [] };
-    let p;
+    let p, cc = null;
     try { p = await ctx.signals.proxy(MP, 'OapGenericMedia'); } catch (e) { res.error = 'proxy: ' + e; return res; }
-    let state = null;
-    try { await ctx.signals.on(p, 'playerState', (v) => { state = short(v); }, log); } catch (e) { /* field subscribe is optional */ }
-    const data = wav(1000);
-    for (const f of places(ctx)) {
-        const a = { path: f };
+    const tl = [];
+    try { await ctx.signals.on(p, 'playerState', (v) => { tl.push([Date.now(), short(v)]); }, log); } catch (e) { /* optional */ }
+    const data = wav(2000);
+    // A: BMW's own player, source as it is
+    for (const f of ['/tmp/car-browser-tone.wav', '/dev/shm/car-browser-tone.wav', path.join(ctx.dataDir, 'tone.wav')]) {
+        const a = await playOnce(ctx, log, p, f, data, tl, say);
+        a.step = 'A: playFile, source as it is';
         res.attempts.push(a);
-        try { fs.writeFileSync(f, data); fs.chmodSync(f, 0o644); a.written = true; } catch (e) { a.written = e.code || String(e); continue; }
+        if (a.played) break;
+    }
+    // B: nothing played -> connect source 1046 (OAPGenericMedia) to sink 1024 (MediaSink_Front) ourselves, play, undo our connection
+    if (!res.attempts.some((a) => a.played)) {
+        const b = { step: 'B: connect 1046 -> 1024, then playFile' };
+        res.attempts.push(b);
+        let conn = null;
         try {
-            // path is UTF-16 on the wire (the kit's call() encodes the string); languageCode 0
-            if (say) say('Playing ' + f);
-            const r = await ctx.signals.call(p, 'playFile', { path: f, languageCode: 0 }, 8000);
-            a.reply = short(r);
-        } catch (e) { a.error = String((e && e.message) || e); }
-        await wait(1500);
-        a.playerState = state;
-        try { fs.unlinkSync(f); } catch (e) { /* ignore */ }
+            cc = await ctx.signals.proxy(CC, '1');
+            b.before = short(await ctx.signals.call(cc, 'getListMainConnections', {}, 6000));
+            const r = await ctx.signals.call(cc, 'connect', { sourceID: 1046, sinkID: 1024 }, 8000);
+            b.connect = short(r);
+            conn = r && r.mainConnectionID;
+            await wait(1000);
+            const a = await playOnce(ctx, log, p, '/tmp/car-browser-tone.wav', data, tl, say);
+            b.play = a;
+            b.played = a.played;
+        } catch (e) { b.error = String((e && e.message) || e); }
+        try {
+            if (cc && conn) b.disconnect = short(await ctx.signals.call(cc, 'disconnect', { mainConnectionID: conn }, 8000));   // only our own connection
+            if (cc) b.after = short(await ctx.signals.call(cc, 'getListMainConnections', {}, 6000));
+        } catch (e) { b.disconnectError = String((e && e.message) || e); }
+        try { cc && cc.shutdown && cc.shutdown(); } catch (e) { /* ignore */ }
     }
     try { p.shutdown && p.shutdown(); } catch (e) { /* ignore */ }
     return res;

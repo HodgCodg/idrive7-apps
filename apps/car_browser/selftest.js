@@ -55,14 +55,15 @@ function httpsGet(url, maxBytes, timeout) {
         const t0 = ms();
         let bytes = 0, done = false, first = null;
         const fin = (r) => { if (done) return; done = true; r.url = url; r.ms = ms() - t0; r.bytes = bytes; if (first) r.ttfbMs = first; if (r.ms > 0 && bytes > 0) r.mbps = Math.round(bytes * 8 / r.ms / 10) / 100; resolve(r); };
-        const req = https.get(url, { headers: { 'User-Agent': 'car-browser-selftest' }, timeout: timeout || 15000 }, (res) => {
+        const u = require('url').parse(url);   // Node 8: https.get(url, options, cb) does not exist yet
+        const req = https.get({ protocol: u.protocol, hostname: u.hostname, port: u.port, path: u.path, headers: { 'User-Agent': 'car-browser-selftest' }, timeout: timeout || 15000 }, (res) => {
             first = ms() - t0;
             res.on('data', (d) => { bytes += d.length; if (maxBytes && bytes >= maxBytes) { fin({ ok: true, status: res.statusCode, note: 'capped' }); req.abort(); } });
             res.on('end', () => fin({ ok: res.statusCode < 400, status: res.statusCode, location: res.headers.location }));
             res.on('error', (e) => fin({ ok: false, err: e.code || e.message }));
         });
         req.on('timeout', () => { fin({ ok: false, err: 'timeout' }); req.abort(); });
-        req.on('error', (e) => fin({ ok: false, err: e.code || e.message }));
+        req.on('error', (e) => fin(e.code === 'HPE_HEADER_OVERFLOW' ? { ok: true, status: 'answered (Node 8 parser: headers too big)' } : { ok: false, err: e.code || e.message }));
     });
 }
 
@@ -262,11 +263,15 @@ function summary(r, page) {
         const dev = Object.keys(a.dev || {}).map((k) => k + ' ' + (a.dev[k].mode || '') + ' uid' + a.dev[k].uid + ' R:' + (a.dev[k].openR || '-') + ' RW:' + (a.dev[k].openRW || '-'));
         L.push(['/dev/snd: ' + (dev.join('  |  ') || 'none'), 'text']);
         const am = r.audioManager;
-        if (am) L.push(['Audio manager: ' + (am.error ? 'ERROR ' + am.error : 'source 287 ' + (am.has287 ? 'PRESENT' : 'absent') + ', sink 1024 ' + (am.has1024 ? 'PRESENT' : 'absent')), am.has287 && am.has1024 ? 'accent' : 'warn']);
+        if (am) {
+            L.push(['Audio manager: ' + (am.error ? 'ERROR ' + am.error : 'source 287 ' + (am.has287 ? 'PRESENT' : 'absent') + ', source 1046 ' + (am.has1046 ? 'PRESENT' : 'absent') + ', sink 1024 ' + (am.has1024 ? 'PRESENT' : 'absent') + '; ' + ((am.sources || []).length) + ' sources, ' + ((am.sinks || []).length) + ' sinks'), am.has287 && am.has1024 ? 'accent' : 'warn']);
+            if (am.sources) L.push(['Sources: ' + am.sources.map((x) => x[0] + ' ' + x[1]).join(', '), 'dim']);
+            if (am.sinks) L.push(['Sinks: ' + am.sinks.map((x) => x[0] + ' ' + x[1]).join(', '), 'dim']);
+        }
         const ar = r.audioRoute;
         if (ar) Object.keys(ar).forEach((k) => L.push([k + ': ' + (ar[k].error ? 'ERROR ' + ar[k].error : (ar[k].available ? 'available' : 'not available') + ' ' + clip(Object.keys(ar[k].values).map((f) => f + '=' + ar[k].values[f]).join(' '), 260)), ar[k].available ? 'accent' : 'warn']));
         const tn = r.tone;
-        if (tn) (tn.attempts || []).forEach((x) => L.push(['Tone ' + x.path + ': ' + (x.error || (x.reply || '') + ' state ' + (x.playerState || '-') + (x.written === true ? '' : ' (write ' + x.written + ')')), x.error ? 'warn' : 'text']));
+        if (tn) (tn.attempts || []).forEach((x) => L.push([(x.step || '') + ' ' + (x.path || '') + ': ' + (x.error || (x.played ? 'PLAYER WENT TO PLAY' : x.play ? 'connect ' + (x.connect || x.error) + ' -> ' + (x.play.played ? 'PLAYER WENT TO PLAY' : 'no play state') : (x.reply || '') + ' timeline ' + JSON.stringify(x.timeline || []))), x.played || (x.play && x.play.played) ? 'accent' : 'warn']));
         if (tn && tn.error) L.push(['Tone: ' + tn.error, 'warn']);
         L.push(['Holders: ' + ((a.holders || []).length ? a.holders.join(' ; ') : 'none visible') + ' (processes visible: ' + a.procVisible + ')', 'dim']);
         return L;
