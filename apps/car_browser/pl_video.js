@@ -20,6 +20,8 @@ class Video {
         this.api = api; this.log = api.log;
         this.state = { playing: false, result: null, sentTo: null, gpu: null, started: 0, error: null };
     }
+    /** bench testing: the server can switch the picture rule off for some hours (/dev/speed-rule); back on by itself */
+    ruleOff() { return Date.now() < (this.offUntil || 0); }
     file() { return FILE; }
     /** another player (pl_tube) is writing FILE: show it */
     begin() { try { fs.unlinkSync(FILE); } catch (e) { /* none */ } this.state.playing = true; this.state.sentTo = null; this.state.started = Date.now(); this.state.external = true; }
@@ -45,7 +47,7 @@ class Video {
     draw(cv, x, y, w, h, r) {
         if (!this.state.playing || !cv || !cv.u || !cv._grow) return false;
         // the one safety rule kept: no picture while the car is actually moving (speed unknown = shown); sound goes on
-        if (this.api.parked() === false) return false;
+        if (this.api.parked() === false && !this.ruleOff()) return false;
         if (!this._announce()) return false;
         cv._grow(7); const i = cv.n;
         cv.u[i] = OP_VIDEO; cv.f[i + 1] = x; cv.f[i + 2] = y; cv.f[i + 3] = w; cv.f[i + 4] = h; cv.f[i + 5] = r || 0; cv.u[i + 6] = VID;

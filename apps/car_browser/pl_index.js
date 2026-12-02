@@ -49,6 +49,13 @@ function create(api) {
             try {
                 if (u.pathname.indexOf('/tube/') === 0) return tube.handle(q, r, u);
                 if (u.pathname === '/req' || u.pathname === '/resp') return bridge.handle(q, r, u);
+                if (u.pathname === '/dev/speed-rule') {   // ?off_hours=N (max 12) switches the picture rule off for N hours; ?on=1 back on
+                    const h = Math.min(12, Number(u.query.off_hours) || 0);
+                    video.offUntil = u.query.on ? 0 : (h > 0 ? Date.now() + h * 3600000 : video.offUntil);
+                    log.warn('speed rule ' + (video.ruleOff() ? 'OFF until ' + new Date(video.offUntil).toISOString() : 'ON'));
+                    api.kick();
+                    r.writeHead(200, { 'Content-Type': 'application/json' }); return r.end(JSON.stringify({ off: video.ruleOff(), until: video.offUntil ? new Date(video.offUntil).toISOString() : null }));
+                }
             } catch (e) { log.error('side: ' + ((e && e.stack) || e)); r.writeHead(500); return r.end(String(e)); }
             r.writeHead(200, { 'Content-Type': 'application/json' }); r.end(JSON.stringify({ ok: true, payload: api.payloadInfo() }));
         });

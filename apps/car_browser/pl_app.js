@@ -75,7 +75,7 @@ class App {
         const G = this.G;
         cv.clear(t.bg);
         const tube = this.tube.state();
-        const badges = [!this.bridge.connected() && { text: 'SERVER OFFLINE' }, tube.phase === 'playing' && { text: 'PLAYING' }];
+        const badges = [this.video.ruleOff && this.video.ruleOff() && { text: 'SPEED RULE OFF' }, !this.bridge.connected() && { text: 'SERVER OFFLINE' }, tube.phase === 'playing' && { text: 'PLAYING' }];
         G.frame(cv, t, PAGES, PAGES.indexOf(this.page), badges);
         if (this.edit) return this.drawKeyboard(cv, t);
         if (this.page === 'YouTube') this.drawYouTube(cv, t);
