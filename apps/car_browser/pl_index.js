@@ -36,6 +36,13 @@ function create(api) {
     let page = UI.PAGES[0];
     let stopped = false;
     const video = new Video(api);
+    // a port of the payload's own (the shell's 8773 routes are fixed): does Tailscale bring other ports in too?
+    let side = null;
+    try {
+        side = require('http').createServer((q, r) => { r.writeHead(200, { 'Content-Type': 'application/json' }); r.end(JSON.stringify({ ok: true, payload: api.payloadInfo() })); });
+        side.on('error', (e) => log.warn('side port: ' + e.message));
+        side.listen(8774, '127.0.0.1');
+    } catch (e) { log.warn('side port: ' + e); }
     // the Video page plays the test clip by itself while parked (the buttons are fixed by the Store install)
     const enterPage = () => {
         if (page !== 'Video' || video.state.playing || api.parked() === false) return;
@@ -47,6 +54,7 @@ function create(api) {
     const render = async () => {
         if (stopped) return;
         const cv = ctx.canvas(UI.W, UI.H) || new kit.Canvas(UI.W, UI.H);
+        state.payload = api.payloadInfo();
         UI.draw(cv, kit.G, ctx.theme(), Object.assign({ phone: home.view() }, state), page, ST.summary, api.parked(), video);
         await ctx.ui.image('MAIN_GFX', cv);
     };
@@ -95,7 +103,7 @@ function create(api) {
         tab(i) { if (UI.PAGES[i]) page = UI.PAGES[i]; enterPage(); return render(); },
         run,   // the server's /cb/run
         start() { return run('app start'); },
-        stop() { stopped = true; },
+        stop() { stopped = true; try { side && side.close(); } catch (e) { /* ignore */ } },
     };
 }
 
