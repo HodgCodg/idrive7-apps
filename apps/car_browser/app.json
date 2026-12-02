@@ -2,7 +2,7 @@
   "id": "car_browser",
   "title": "Car Browser",
   "description": "Web browser and YouTube for the head unit. 0.2: self-test of what the head unit can do (sound routes, network, decoders) that reports to the owner",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "vendor": "custom",
   "loggingId": "OAB2",
   "iconGlyph": "WWW",
@@ -138,5 +138,6 @@
       ]
     }
   ],
-  "internet": true
+  "internet": true,
+  "maxDiskUsage": 335544320
 }

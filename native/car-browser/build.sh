@@ -1,0 +1,13 @@
+#!/bin/sh
+# Compiles src/*.c for the head unit (Apollo Lake: SSE4.2, NO AVX; glibc 2.27) into out/. Needs Docker.
+# Never -march=native / AVX: the build host is a different CPU.
+set -eu
+cd "$(dirname "$0")"
+docker image inspect cbbuild:18.04 >/dev/null 2>&1 || docker build -q -t cbbuild:18.04 .
+mkdir -p out
+docker run --rm -u "$(id -u):$(id -g)" -v "$PWD":/w -w /w cbbuild:18.04 sh -c '
+  for f in src/*.c; do
+    n=$(basename "$f" .c)
+    gcc -O2 -Wall -Wextra -march=x86-64 -msse4.2 -mtune=silvermont -fstack-protector-strong -D_FORTIFY_SOURCE=2 -s "$f" -o "out/$n" -ldl -lpthread
+  done'
+ls -l out

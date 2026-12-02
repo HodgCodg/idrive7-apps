@@ -25,6 +25,7 @@ class PhoneHome {
         this.enabled = opts.enabled || (() => true);
         this.onRun = opts.onRun || (() => {});
         this.status = opts.status || (() => ({}));
+        this.ota = opts.ota || null;   // ota.js: /cb/ota/* (updates of the app's code without a Store reinstall)
         this.contact = 0;
         this.sent = 0;
         this.server = null;
@@ -61,6 +62,7 @@ class PhoneHome {
                 const first = !this.contact || Date.now() - this.contact >= 5 * 60000;
                 this.contact = Date.now();
                 if (first) this.log.info('server reached');
+                if (this.ota && u.pathname.indexOf('/cb/ota/') === 0) return this.ota.handle(req, res, u);
                 if (u.pathname === '/cb/status') return send(res, 200, 'application/json', JSON.stringify(Object.assign({ queued: this.pending().length }, this.status())));
                 if (u.pathname === '/cb/run') { this.onRun(); return send(res, 200, 'application/json', '{"ok":true}'); }
                 if (u.pathname === '/cb/list') {

@@ -17,10 +17,10 @@ fs.readdirSync(path.join(root, 'kit/runtime')).filter((f) => f.endsWith('.js')).
 if (fs.existsSync(path.join(root, 'kit/runtime/locale.json'))) fs.copyFileSync(path.join(root, 'kit/runtime/locale.json'), path.join(src, 'kit', 'locale.json'));
 process.on('exit', () => fs.rmSync(src, { recursive: true, force: true }));
 
-const ST = require(path.join(src, 'selftest'));
-const UI = require(path.join(src, 'ui'));
+const ST = require(path.join(src, 'pl_selftest'));
+const UI = require(path.join(src, 'pl_ui'));
 const { PhoneHome } = require(path.join(src, 'phonehome'));
-const AR = require(path.join(src, 'audioroute'));
+const AR = require(path.join(src, 'pl_audioroute'));
 const G = require(path.join(src, 'kit/gauges'));
 const { Recorder: Canvas } = require(path.join(src, 'kit/record'));   // what the GPU renderer gets on the car
 const log = { info: () => {}, warn: (m) => console.log('W', m), error: (m) => console.log('E', m) };

@@ -45,6 +45,7 @@ function draw(cv, G, t, v, page, summary, parked) {
     if (v.running) items.push(['Running the self-test (' + v.step + ')...', 'accent']);
     else if (!v.report) items.push(['No result yet.', 'dim']);
     items.push(['This build only checks what the head unit can do (sound, network, decoders) and reports it to the owner by itself. The browser comes next.', 'dim']);
+    if (v.payload) items.push(['Code: ' + (v.payload.kind === 'ota' ? 'over-the-air ' + v.payload.content : 'built in') + (v.payload.pending ? ' (new, proving itself)' : ''), 'dim']);
     if (parked != null) items.push([parked ? 'Parked.' : 'Car is moving: the browser will be blocked while driving.', parked ? 'dim' : 'warn']);
     const rows = summary(v.report, page);
     lines(cv, t, p.x + 20, p.y + 52, p.w - 40, items.concat(rows), 21, p.y + p.h - 8);

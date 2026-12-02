@@ -1,78 +1,81 @@
 'use strict';
 /**
- * Car Browser. 0.1.0 is only the self-test: when the app starts (and on request) it finds out what this
- * head unit can do for an on-car web browser (sound devices, network reach, CPU, libraries, storage) and
- * reports it to the owner's server by itself (phonehome.js). Nothing here changes anything on the car.
+ * Car Browser - the SHELL. It changes rarely: everything the app does lives in the payload (pl_*.js and the helper
+ * programs in bin/), which ota.js can swap over the air without a Store reinstall (see ota.js). The shell owns the
+ * things that cannot be unregistered once made (the screen loop, the button handlers, the pull endpoint) and hands
+ * the current payload to them. Bump SHELL only when the shell itself changes in a way old payloads cannot work with.
  */
+const SHELL = 1;
 const mgu = require('./kit/mgu');
 const G = require('./kit/gauges');
 const { Canvas } = require('./kit/canvas');
-const UI = require('./ui');
-const ST = require('./selftest');
 const { PhoneHome } = require('./phonehome');
-const AR = require('./audioroute');
+const { Payloads } = require('./ota');
 
 mgu.run({
     async start(ctx) {
-        const { ui, settings } = ctx;
+        const { settings } = ctx;
         const log = ctx.log;
         const version = (ctx.spec && ctx.spec.version) || '?';
-        const state = { running: false, step: '', report: null, version };
-        let page = UI.PAGES[0];
-        let loop = null;
         let parked = null;
         try {
             const p = require('./kit/parked').watch(ctx, log);
             setInterval(() => { parked = !p.moving(); }, 2000).unref();
         } catch (e) { log.warn('parked check: ' + e); }
 
-        const home = new PhoneHome({ dataDir: ctx.dataDir, log, enabled: () => settings.get('upload') !== false, onRun: () => run('server request'),
-            status: () => ({ app: 'car_browser', version, running: state.running, step: state.step, last: state.report && state.report.finished }) });
+        let cur = null, loop = null, payloads = null;
+        const nativeOff = async () => ({ ok: false, err: 'over-the-air payloads are off in this run' });
+        const api = { ctx, log, version, kit: { G, Canvas, mgu }, parked: () => parked, kick: () => (loop && loop.kick ? loop.kick() : null), native: nativeOff, payloadInfo: () => ({ kind: 'builtin', id: 'builtin', shell: SHELL }) };
 
-        const render = async () => {
-            const cv = ctx.canvas(UI.W, UI.H) || new Canvas(UI.W, UI.H);
-            UI.draw(cv, G, ctx.theme(), Object.assign({ phone: home.view() }, state), page, ST.summary, parked);
-            await ui.image('MAIN_GFX', cv);
-        };
-        const repaint = () => (loop && loop.kick ? loop.kick() : render());
-        loop = ctx.loop('MAIN', 2, render);
+        // the shell must always come up: if the payload machinery itself fails (quota, corrupt state), run the built-in payload without it
+        try { payloads = new Payloads({ log, shell: SHELL, builtinVersion: version, builtinDir: __dirname, dataDir: ctx.dataDir, onApplied: () => reload() }); payloads.boot(); } catch (e) { log.error('ota off: ' + ((e && e.stack) || e)); payloads = null; }
+        const home = new PhoneHome({ dataDir: ctx.dataDir, log, enabled: () => settings.get('upload') !== false, ota: payloads,
+            onRun: () => guard(() => cur.run('server request')),
+            status: () => ({ app: 'car_browser', version, shell: SHELL, payload: payloads ? payloads.info() : api.payloadInfo() }) });
+        api.home = home;
 
-        async function run(why) {
-            if (state.running) return;
-            state.running = true; state.step = why;
-            log.info('self-test start (' + why + ')');
-            repaint();
-            try {
-                const report = await ST.run(ctx, log, { version, why });
-                state.step = 'sound routes';
-                try { report.audioRoute = await AR.probe(ctx, log, 6000); } catch (e) { report.audioRoute = { error: String((e && e.stack) || e) }; }
-                try { report.audioManager = await AR.manager(ctx, log); } catch (e) { report.audioManager = { error: String(e) }; }
-                state.report = report;
-                home.save('selftest-' + report.started.replace(/[:.]/g, '-') + '.json', report);
-            } catch (e) { log.error('self-test: ' + ((e && e.stack) || e)); }
-            state.running = false; state.step = '';
-            repaint();
+        function load() {
+            if (payloads) { try { cur = payloads.load(api); return; } catch (e) { log.error('ota off: ' + ((e && e.stack) || e)); payloads = null; home.ota = null; } }
+            cur = require('./pl_index').create(api);
         }
-
-        ui.onClick('BTN_RUN', () => run('button'));
-        // the one thing that makes sound: a 1 s quiet tone through BMW's own media player, parked only
-        ui.onClick('BTN_SOUND', async () => {
-            if (state.running || state.toning) return;
-            if (parked === false) { state.note = 'Sound test only while parked'; return repaint(); }
-            state.toning = true; state.note = 'Sound test: listen for a short tone...'; repaint();
+        function reload() {
+            const old = cur;
+            if (old && old.stop) { try { old.stop(); } catch (e) { /* ignore */ } }
+            load();
+            if (cur.start) guard(() => cur.start());
+            api.kick();
+        }
+        // every call into the payload is guarded: 3 faults in 30 s roll an OTA payload back to the one before it
+        function guard(fn) {
             try {
-                const tone = await AR.tone(ctx, log, (m) => { state.note = m; repaint(); });
-                if (state.report) state.report.tone = tone;
-                home.save('tone-' + tone.when.replace(/[:.]/g, '-') + '.json', { kind: 'car-browser-tone', version, tone, audioRoute: state.report && state.report.audioRoute });
-                state.note = 'Sound test done: did you hear a tone? (the result was sent)';
-            } catch (e) { log.error('tone: ' + ((e && e.stack) || e)); state.note = 'Sound test failed: ' + e; }
-            state.toning = false; repaint();
+                const r = fn();
+                if (r && r.catch) return r.catch(fault);
+                return r;
+            } catch (e) { return fault(e); }
+        }
+        function fault(e) {
+            if (!payloads) { log.error('payload error: ' + ((e && e.stack) || e)); return; }
+            if (payloads.fault(e)) { try { reload(); } catch (e2) { log.error('reload: ' + ((e2 && e2.stack) || e2)); } }
+        }
+        // MainApp wipes an app that exits unexpectedly, so an exception from an OTA payload's own timers or callbacks must not
+        // end the process. The kit's handler exits; replace it: an OTA payload is marked bad and the previous one reloaded,
+        // anything else (the built-in code, the shell) ends the process exactly as the kit does.
+        process.removeAllListeners('uncaughtException');
+        process.on('uncaughtException', (e) => {
+            let handled = false;
+            try { if (payloads && payloads.crash(e)) { reload(); handled = true; } } catch (e2) { try { log.error('uncaught handler: ' + ((e2 && e2.stack) || e2)); } catch (e3) { /* ignore */ } }
+            if (!handled) { try { log.error('FATAL uncaught: ' + ((e && e.stack) || e)); } catch (e2) { /* ignore */ } process.exit(1); }
         });
-        ui.onClick('BTN_PAGE', () => { page = UI.PAGES[(UI.PAGES.indexOf(page) + 1) % UI.PAGES.length]; return render(); });
-        if (ctx.onTab) ctx.onTab((i) => { if (UI.PAGES[i]) page = UI.PAGES[i]; return render(); });
+        process.on('unhandledRejection', (e) => fault(e));
+
+        load();
+        loop = ctx.loop('MAIN', 2, () => guard(() => cur.render()));
+        ['BTN_RUN', 'BTN_SOUND', 'BTN_PAGE'].forEach((name) => ctx.ui.onClick(name, () => guard(() => cur.click(name))));
+        if (ctx.onTab) ctx.onTab((i) => guard(() => cur.tab(i)));
 
         home.start();
-        await render();
-        run('app start');   // by itself: nobody has to press anything
+        if (payloads) payloads.healthSoon();
+        await guard(() => cur.render());
+        guard(() => cur.start());   // by itself: nobody has to press anything
     },
 });
