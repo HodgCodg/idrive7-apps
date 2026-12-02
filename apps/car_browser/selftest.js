@@ -261,6 +261,8 @@ function summary(r, page) {
         L.push(['PCM: ' + clip(String(a.pcm || '?').replace(/\n/g, ' ; '), 500), 'text']);
         const dev = Object.keys(a.dev || {}).map((k) => k + ' ' + (a.dev[k].mode || '') + ' uid' + a.dev[k].uid + ' R:' + (a.dev[k].openR || '-') + ' RW:' + (a.dev[k].openRW || '-'));
         L.push(['/dev/snd: ' + (dev.join('  |  ') || 'none'), 'text']);
+        const am = r.audioManager;
+        if (am) L.push(['Audio manager: ' + (am.error ? 'ERROR ' + am.error : 'source 287 ' + (am.has287 ? 'PRESENT' : 'absent') + ', sink 1024 ' + (am.has1024 ? 'PRESENT' : 'absent')), am.has287 && am.has1024 ? 'accent' : 'warn']);
         const ar = r.audioRoute;
         if (ar) Object.keys(ar).forEach((k) => L.push([k + ': ' + (ar[k].error ? 'ERROR ' + ar[k].error : (ar[k].available ? 'available' : 'not available') + ' ' + clip(Object.keys(ar[k].values).map((f) => f + '=' + ar[k].values[f]).join(' '), 260)), ar[k].available ? 'accent' : 'warn']));
         const tn = r.tone;

@@ -45,6 +45,9 @@ const get = (port, p, method) => new Promise((res, rej) => { const r = http.requ
     }, dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'cb-tone-')) };
     report.audioRoute = await AR.probe(fake, log, 50);
     assert(report.audioRoute['MediaPlayer@OapGenericMedia'].available);
+    fake.signals.call = async (p, m, params) => { if (m === 'playFile') { calls.push([m, params.path, fs.existsSync(params.path), fs.statSync(params.path).size]); return { EntError: 'OK' }; } return { list: [{ id: 287 }, { id: 1024 }] }; };
+    const mg = await AR.manager(fake, log);
+    assert(mg.has287 && mg.has1024, 'manager lists');
     report.tone = await AR.tone(fake, log);
     assert(calls.length >= 2 && calls[0][0] === 'playFile' && calls[0][3] === 44 + 44100 * 2, 'tone wav: ' + JSON.stringify(calls[0]));
     assert(report.tone.attempts[0].playerState && !fs.existsSync(calls[0][1]), 'tone file removed');

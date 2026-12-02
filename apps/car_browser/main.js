@@ -46,6 +46,7 @@ mgu.run({
                 const report = await ST.run(ctx, log, { version, why });
                 state.step = 'sound routes';
                 try { report.audioRoute = await AR.probe(ctx, log, 6000); } catch (e) { report.audioRoute = { error: String((e && e.stack) || e) }; }
+                try { report.audioManager = await AR.manager(ctx, log); } catch (e) { report.audioManager = { error: String(e) }; }
                 state.report = report;
                 home.save('selftest-' + report.started.replace(/[:.]/g, '-') + '.json', report);
             } catch (e) { log.error('self-test: ' + ((e && e.stack) || e)); }

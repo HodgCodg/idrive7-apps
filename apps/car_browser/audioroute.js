@@ -17,6 +17,7 @@ const TARGETS = [
     { iface: 'de.bmw.infotainment.entertainment.mediasource.MediaSource', inst: '1', fields: ['activeSourceId', 'sources'] },
     { iface: 'de.bmw.infotainment.am.amsourceinterface.AmSourceControl', inst: 'OAPGenericMedia', fields: ['SourceAvailabilities'] },
     { iface: 'de.bmw.infotainment.entertainment.dynamicmediaplayer.DynamicMediaPlayer', inst: 'DynamicMediaPlayerMedia', fields: ['currentAudioFocus', 'playerState', 'playerCapabilities'] },
+    { iface: 'org.genivi.am.commandinterface.CommandControl', inst: '1', fields: ['listOfMainConnections'] },
     { iface: 'de.bmw.infotainment.am.AudioSystemInformation', inst: '1', fields: ['muteTelState'] },
 ];
 const short = (v) => { let s; try { s = JSON.stringify(v, (k, x) => (Buffer.isBuffer(x) ? 'buf:' + x.toString('hex').slice(0, 80) : x)); } catch (e) { s = String(v); } return s && s.length > 1500 ? s.slice(0, 1500) + '...' : s; };
@@ -38,6 +39,20 @@ async function probe(ctx, log, waitMs) {
     }
     await wait(waitMs || 5000);
     subs.forEach((x) => { x.r.available = !!x.s.available; try { x.s.shutdown(); } catch (e) { /* ignore */ } });
+    return out;
+}
+
+/** read-only: the audio manager's own lists. Known community route: source 287 (CarLifeMedia) -> sink 1024 (MediaSink_Front) */
+async function manager(ctx, log) {
+    const out = { methods: {} };
+    let p;
+    try { p = await ctx.signals.proxy('org.genivi.am.commandinterface.CommandControl', '1'); } catch (e) { out.error = 'proxy: ' + e; return out; }
+    for (const m of ['getListMainSources', 'getListMainSinks', 'getListMainConnections', 'getVolume']) {
+        try { out.methods[m] = short(await ctx.signals.call(p, m, {}, 6000)); } catch (e) { out.methods[m] = 'ERR ' + String((e && e.message) || e); }
+    }
+    const src = out.methods.getListMainSources || '', snk = out.methods.getListMainSinks || '';
+    out.has287 = /\b287\b/.test(src); out.has1024 = /\b1024\b/.test(snk);
+    try { p.shutdown && p.shutdown(); } catch (e) { /* ignore */ }
     return out;
 }
 
@@ -83,4 +98,4 @@ async function tone(ctx, log, say) {
     return res;
 }
 
-module.exports = { probe, tone, TARGETS };
+module.exports = { probe, tone, manager, TARGETS };

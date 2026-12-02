@@ -2,7 +2,7 @@
   "id": "car_browser",
   "title": "Car Browser",
   "description": "Web browser and YouTube for the head unit. 0.2: self-test of what the head unit can do (sound routes, network, decoders) that reports to the owner",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "vendor": "custom",
   "loggingId": "OAB2",
   "iconGlyph": "WWW",
@@ -39,6 +39,16 @@
     "de.bmw.infotainment.am.AudioSystemInformation": {
       "_instances": "1",
       "muteTelState": "rs"
+    },
+    "org.genivi.am.commandinterface.CommandControl": {
+      "_instances": "1",
+      "listOfMainConnections": "rs",
+      "_methods": [
+        "getListMainSources",
+        "getListMainSinks",
+        "getListMainConnections",
+        "getVolume"
+      ]
     }
   },
   "screens": [
