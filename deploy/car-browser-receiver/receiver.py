@@ -77,6 +77,37 @@ def pull_once():
     return got
 
 
+LAST_SYNC = 0
+
+
+def log(m):
+    sys.stderr.write('%s %s\n' % (datetime.now().isoformat(timespec='seconds'), m))
+
+
+def sync_payload():
+    """zero-touch: if the car runs an older payload than this checkout builds, push it (ota-push.py, signed, delta)"""
+    global LAST_SYNC
+    if os.environ.get('CB_AUTO_OTA', '1') != '1' or time.time() - LAST_SYNC < 60:
+        return
+    LAST_SYNC = time.time()
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('ota_push', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ota-push.py'))
+        op = importlib.util.module_from_spec(spec); spec.loader.exec_module(op)
+        state = json.loads(get('/cb/ota/state'))
+        _, text, _ = op.build()
+        want = json.loads(text)['content']
+        have = (state.get('info') or {}).get('content')
+        if have == want or (state.get('info') or {}).get('pending'):
+            return
+        import subprocess
+        r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ota-push.py')], capture_output=True, text=True, timeout=600,
+                           env=dict(os.environ, CB_CAR=CAR))
+        log('auto-update %s -> %s: %s' % (have, want, (r.stdout + r.stderr).strip().splitlines()[-1][:200] if (r.stdout + r.stderr).strip() else r.returncode))
+    except Exception as e:
+        log('auto-update check failed: %s' % e)
+
+
 def main():
     global CAR, GOOD, TIMEOUT
     state = None
@@ -89,6 +120,7 @@ def main():
                 pull_once()
                 now = 'ok'
                 GOOD = cand
+                sync_payload()
                 break
             except Exception as e:  # car off / asleep / app not open: try the next, quiet until it changes
                 now = 'unreachable (%s)' % (getattr(e, 'reason', None) or e)
