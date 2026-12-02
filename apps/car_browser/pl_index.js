@@ -42,6 +42,9 @@ function create(api) {
     let app = null;
     const tube = new Tube(Object.assign({}, api, { showVideo: () => { if (app) app.page = 'Player'; api.kick(); } }), video);
     // the payload's own port (the shell's 8773 routes are fixed): the server's requests channel and the video upload
+    // the speed-rule switch survives restarts (0 hours = off until switched back on)
+    const RULE_FILE = path.join(ctx.dataDir, 'speed-rule.json');
+    try { const sr = JSON.parse(fs.readFileSync(RULE_FILE, 'utf8')); video.offForever = !!sr.forever; video.offUntil = Number(sr.until) || 0; } catch (e) { /* none saved: on */ }
     let side = null;
     try {
         side = require('http').createServer((q, r) => {
@@ -49,12 +52,19 @@ function create(api) {
             try {
                 if (u.pathname.indexOf('/tube/') === 0) return tube.handle(q, r, u);
                 if (u.pathname === '/req' || u.pathname === '/resp') return bridge.handle(q, r, u);
-                if (u.pathname === '/dev/speed-rule') {   // ?off_hours=N (max 12) switches the picture rule off for N hours; ?on=1 back on
-                    const h = Math.min(12, Number(u.query.off_hours) || 0);
-                    video.offUntil = u.query.on ? 0 : (h > 0 ? Date.now() + h * 3600000 : video.offUntil);
-                    log.warn('speed rule ' + (video.ruleOff() ? 'OFF until ' + new Date(video.offUntil).toISOString() : 'ON'));
-                    api.kick();
-                    r.writeHead(200, { 'Content-Type': 'application/json' }); return r.end(JSON.stringify({ off: video.ruleOff(), until: video.offUntil ? new Date(video.offUntil).toISOString() : null }));
+                if (u.pathname === '/dev/speed-rule') {   // ?off_hours=N (1-12) off for N hours; ?off_hours=0 off until ?on=1; no arguments: read only
+                    if (u.query.on) { video.offUntil = 0; video.offForever = false; }
+                    else if (u.query.off_hours !== undefined) {
+                        const h = Math.min(12, Math.max(0, Number(u.query.off_hours) || 0));
+                        video.offForever = h === 0; video.offUntil = h ? Date.now() + h * 3600000 : 0;
+                    }
+                    if (u.query.on || u.query.off_hours !== undefined) {
+                        try { fs.writeFileSync(RULE_FILE, JSON.stringify({ until: video.offUntil || 0, forever: !!video.offForever })); } catch (e) { log.warn('speed rule save: ' + e); }
+                        log.warn('speed rule ' + (video.offForever ? 'OFF until switched on' : video.ruleOff() ? 'OFF until ' + new Date(video.offUntil).toISOString() : 'ON'));
+                        api.kick();
+                    }
+                    r.writeHead(200, { 'Content-Type': 'application/json' });
+                    return r.end(JSON.stringify({ off: video.ruleOff(), forever: !!video.offForever, until: !video.offForever && video.ruleOff() ? new Date(video.offUntil).toISOString() : null }));
                 }
             } catch (e) { log.error('side: ' + ((e && e.stack) || e)); r.writeHead(500); return r.end(String(e)); }
             r.writeHead(200, { 'Content-Type': 'application/json' }); r.end(JSON.stringify({ ok: true, payload: api.payloadInfo() }));

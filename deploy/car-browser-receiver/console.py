@@ -131,7 +131,7 @@ def action(a, q):
     if a == 'run-tests':
         return car(8773, '/cb/run')
     if a == 'speed-rule':
-        return car(8774, '/dev/speed-rule?' + ('on=1' if q.get('on') == '1' else 'off_hours=%d' % int(q.get('hours', '2'))))
+        return car(8774, '/dev/speed-rule?' + ('on=1' if q.get('on') == '1' else 'off_hours=%d' % max(0, min(12, int(q.get('hours', '2'))))))
     if a == 'stop':
         return car(8774, '/tube/stop', 'POST')
     if a == 'play':
@@ -196,8 +196,8 @@ table{width:100%;border-collapse:collapse}td{padding:4px 6px;border-bottom:1px s
 <section><h2>Car code (over the air)</h2><div id="code"></div>
 <div class="row"><button class="pri" onclick="act('push')">Push latest build now</button><button onclick="act('push-dry')">What would be sent</button><button class="bad" onclick="if(confirm('Roll the car back to its previous code?'))act('rollback')">Roll back</button></div>
 <div class="row"><span class="k">Auto-push when the car comes online:</span> <b id="auto"></b> <button onclick="act('auto-push',{on:1})">On</button><button onclick="act('auto-push',{on:0})">Off</button></div></section>
-<section><h2>Speed rule (picture hidden while moving)</h2><div id="rule" class="k">Switch it off only for bench testing. It comes back on by itself.</div>
-<div class="row"><select id="hours"><option>1</option><option selected>2</option><option>4</option><option>8</option><option>12</option></select><span class="k">hours</span>
+<section><h2>Speed rule (picture hidden while moving)</h2><div id="rule" class="k">Switch it off for bench testing: for N hours, or 0 = until you switch it back on (survives app restarts).</div>
+<div class="row"><select id="hours"><option value="0">0 (until switched on)</option><option>1</option><option selected>2</option><option>4</option><option>8</option><option>12</option></select><span class="k">hours</span>
 <button class="bad" onclick="act('speed-rule',{hours:v('hours')})">Switch off</button><button onclick="act('speed-rule',{on:1})">Switch back on</button></div></section>
 <section><h2>YouTube on the car</h2><div class="row"><input id="yt" class="wide" placeholder="YouTube link or search words"><input id="off" style="width:90px" placeholder="offset ms"></div>
 <div class="row"><button class="pri" onclick="act('play',{url:v('yt'),offset:v('off')||0})">Play on car</button><button onclick="search()">Search</button><button class="bad" onclick="act('stop')">Stop</button></div>
@@ -216,7 +216,7 @@ async function showReport(n){const j=await api('report',{name:n});$('report').st
 async function logs(u){const j=await api('logs',{unit:u});$('log').style.display='block';$('log').textContent=j.log;$('log').scrollTop=1e9}
 async function refresh(){let s;try{s=await (await fetch('/api/status')).json()}catch(e){return}
  $('clock').textContent=s.time;const c=s.car||{},st=c.status||{},p=st.payload||{},tb=c.tube||{},ru=c.rule;
- $('rule').innerHTML=ru?(ru.off?'<b class=bad>OFF</b> until '+esc(new Date(ru.until).toLocaleString())+' (the car shows SPEED RULE OFF)':'<b class=ok>ON</b> (picture hidden only while the car moves)'):'<span class=k>Unknown: car offline or running older code.</span>';
+ $('rule').innerHTML=ru?(ru.off?'<b class=bad>OFF</b> '+(ru.forever?'until switched back on':'until '+esc(new Date(ru.until).toLocaleString()))+' (the car shows SPEED RULE OFF)':'<b class=ok>ON</b> (picture hidden only while the car moves)'):'<span class=k>Unknown: car offline or running older code.</span>';
  $('carline').innerHTML=c.host?'<span class="dot" style="background:var(--ok)"></span>car online':'<span class="dot" style="background:var(--bad)"></span>car offline';
  $('car').innerHTML=c.host?`<table><tr><td class=k>Store build</td><td>${esc(st.version)} (shell ${esc(st.shell)})</td></tr><tr><td class=k>Requests port</td><td>${c.side?'<span class=ok>reachable</span>':'<span class=warn>not reachable</span>'}</td></tr><tr><td class=k>Reports waiting</td><td>${esc(st.queued)}</td></tr></table>`:'<span class=k>'+esc(c.error||'Car asleep or Car Browser closed.')+'</span>';
  const same=p.content&&s.build&&p.content===s.build.content;

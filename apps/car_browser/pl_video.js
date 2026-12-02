@@ -20,8 +20,8 @@ class Video {
         this.api = api; this.log = api.log;
         this.state = { playing: false, result: null, sentTo: null, gpu: null, started: 0, error: null };
     }
-    /** bench testing: the server can switch the picture rule off for some hours (/dev/speed-rule); back on by itself */
-    ruleOff() { return Date.now() < (this.offUntil || 0); }
+    /** bench testing: the server can switch the picture rule off for N hours, or (forever) until switched back on (/dev/speed-rule) */
+    ruleOff() { return !!this.offForever || Date.now() < (this.offUntil || 0); }
     file() { return FILE; }
     /** another player (pl_tube) is writing FILE: show it */
     begin() { try { fs.unlinkSync(FILE); } catch (e) { /* none */ } this.state.playing = true; this.state.sentTo = null; this.state.started = Date.now(); this.state.external = true; }
