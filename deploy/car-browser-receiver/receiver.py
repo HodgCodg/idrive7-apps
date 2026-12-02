@@ -78,6 +78,7 @@ def pull_once():
 
 
 LAST_SYNC = 0
+FAILED = set()   # builds the car refused: not retried until the checkout changes
 
 
 def log(m):
@@ -98,11 +99,13 @@ def sync_payload():
         _, text, _ = op.build()
         want = json.loads(text)['content']
         have = (state.get('info') or {}).get('content')
-        if have == want or (state.get('info') or {}).get('pending'):
+        if have == want or want in FAILED or (state.get('info') or {}).get('pending'):
             return
         import subprocess
         r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ota-push.py')], capture_output=True, text=True, timeout=600,
                            env=dict(os.environ, CB_CAR=CAR))
+        if r.returncode:
+            FAILED.add(want)
         log('auto-update %s -> %s: %s' % (have, want, (r.stdout + r.stderr).strip().splitlines()[-1][:200] if (r.stdout + r.stderr).strip() else r.returncode))
     except Exception as e:
         log('auto-update check failed: %s' % e)
