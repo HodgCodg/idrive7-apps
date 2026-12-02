@@ -154,4 +154,42 @@ async function tone(ctx, log, say) {
     return res;
 }
 
-module.exports = { probe, tone, manager, TARGETS };
+/**
+ * Play a sound file through the route that works on this car (operator heard only this one): connect OAPGenericMedia
+ * (1046) to the front sink (1024), playFile, and when stop() is called: disconnect our connection and put back what was
+ * on the front sink before (e.g. CarPlay 266). Returns { ok, info, stop() }.
+ */
+async function playRouted(ctx, log, file) {
+    const info = { file };
+    const on1024 = (l) => ((l && l.listConnections) || []).filter((c) => c.sinkID === 1024).map((c) => c.sourceID);
+    let cc = null, p = null, conn = null, prev = [];
+    const tl = [];
+    try {
+        cc = await ctx.signals.proxy(CC, '1');
+        p = await ctx.signals.proxy(MP, 'OapGenericMedia');
+        try { await ctx.signals.on(p, 'playerState', (v) => { tl.push([Date.now(), short(v)]); }, log); } catch (e) { /* optional */ }
+        prev = on1024(await ctx.signals.call(cc, 'getListMainConnections', {}, 6000)).filter((x) => x !== 1046);
+        const r = await ctx.signals.call(cc, 'connect', { sourceID: 1046, sinkID: 1024 }, 8000);
+        conn = r && r.mainConnectionID; info.connect = short(r);
+        info.t0 = Date.now();
+        info.reply = short(await ctx.signals.call(p, 'playFile', { path: file, languageCode: 0 }, 8000));
+        info.replyMs = Date.now() - info.t0;
+    } catch (e) { info.error = String((e && e.message) || e); }
+    const stop = async () => {
+        info.timeline = tl.map((x) => [x[0] - (info.t0 || 0), x[1]]);
+        try {
+            if (cc && conn) info.disconnect = short(await ctx.signals.call(cc, 'disconnect', { mainConnectionID: conn }, 8000));
+            if (cc) {
+                await wait(500);
+                const now = on1024(await ctx.signals.call(cc, 'getListMainConnections', {}, 6000));
+                info.restored = [];
+                for (const src of prev) if (now.indexOf(src) < 0) info.restored.push([src, short(await ctx.signals.call(cc, 'connect', { sourceID: src, sinkID: 1024 }, 8000))]);
+            }
+        } catch (e) { info.stopError = String((e && e.message) || e); }
+        try { p && p.shutdown && p.shutdown(); cc && cc.shutdown && cc.shutdown(); } catch (e) { /* ignore */ }
+        return info;
+    };
+    return { ok: !info.error, info, stop };
+}
+
+module.exports = { probe, tone, manager, playRouted, TARGETS };

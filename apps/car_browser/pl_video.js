@@ -5,6 +5,8 @@
  * the picture goes (kit/renderd/PROTOCOL.md "Video"). The kit's renderd.js has no video yet: done here over its socket.
  */
 const fs = require('fs');
+const path = require('path');
+const AR = require('./pl_audioroute');
 const VID = 1, FILE = '/dev/shm/mgu-video-carbrowser', OP_VIDEO = 19, MSG_VIDEO = 13, MSG_DROP_VIDEO = 14;
 
 function msg(type, payload) {
@@ -47,10 +49,21 @@ class Video {
         try { fs.unlinkSync(FILE); } catch (e) { /* none */ }
         const t = setInterval(() => this._announce() && clearInterval(t), 100);   // as soon as the player made the file
         const codecs = await this.api.native('cbplay', ['--codecs'], { timeout: 8000 });
-        const r = await this.api.native('cbplay', ['assets/clip.h264', FILE, String(seconds || 20), '30'], { timeout: ((seconds || 20) + 15) * 1000 });
+        // sound: the clip's audio track as a WAV through BMW's player on the front speakers, started with the picture
+        const wav = path.join(__dirname, 'assets', 'clip.wav');   // __dirname = this payload's own folder
+        let audio = null;
+        const play = this.api.native('cbplay', ['assets/clip.h264', FILE, String(seconds || 20), '30'], { timeout: ((seconds || 20) + 15) * 1000 });
+        if (fs.existsSync(wav) && this.api.parked() !== false) {
+            // BMW's player reads the file as its own user: a world-readable copy in /tmp
+            const tmp = '/tmp/car-browser-clip.wav';
+            try { fs.writeFileSync(tmp, fs.readFileSync(wav)); fs.chmodSync(tmp, 0o644); audio = await AR.playRouted(this.api.ctx, this.log, tmp); } catch (e) { audio = { info: { error: String(e) } }; }
+        }
+        const r = await play;
         clearInterval(t);
+        s.audio = audio ? await (audio.stop ? audio.stop() : audio.info) : 'no clip.wav';
+        try { fs.unlinkSync('/tmp/car-browser-clip.wav'); } catch (e) { /* ignore */ }
         let stats = null; try { stats = JSON.parse(r.out.trim().split('\n').pop()); } catch (e) { /* see raw */ }
-        s.result = { when: new Date().toISOString(), player: stats || r, codecs: (() => { try { return JSON.parse(codecs.out); } catch (e) { return codecs; } })(), gpu: this.gpuInfo(), announced: !!s.sentTo };
+        s.result = { when: new Date().toISOString(), player: stats || r, codecs: (() => { try { return JSON.parse(codecs.out); } catch (e) { return codecs; } })(), gpu: this.gpuInfo(), announced: !!s.sentTo, audio: s.audio };
         s.playing = false;
         const g = this.gpu();
         if (g && g.ready && g.native) { const id = Buffer.alloc(4); id.writeUInt32LE(VID, 0); try { g._write(msg(MSG_DROP_VIDEO, id)); } catch (e) { /* ignore */ } }
