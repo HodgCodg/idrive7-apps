@@ -99,7 +99,7 @@ async function playOnce(ctx, log, p, f, data, tl, say) {
     } catch (e) { a.error = String((e && e.message) || e); }
     await wait(3500);
     a.timeline = tl.map((x) => [x[0] - t0, x[1]]);
-    a.played = tl.some((x) => /PLAY/.test(x[1]));
+    a.played = tl.some((x) => /STATE_PLAY/.test(x[1]));   // not /PLAY/: that matches PLAYER_STATE_STOP
     try { fs.unlinkSync(f); } catch (e) { /* ignore */ }
     return a;
 }
@@ -122,10 +122,13 @@ async function tone(ctx, log, say) {
     if (!res.attempts.some((a) => a.played)) {
         const b = { step: 'B: connect 1046 -> 1024, then playFile' };
         res.attempts.push(b);
-        let conn = null;
+        let conn = null, prev = [];
+        const on1024 = (l) => ((l && l.listConnections) || []).filter((c) => c.sinkID === 1024).map((c) => c.sourceID);
         try {
             cc = await ctx.signals.proxy(CC, '1');
-            b.before = short(await ctx.signals.call(cc, 'getListMainConnections', {}, 6000));
+            const before = await ctx.signals.call(cc, 'getListMainConnections', {}, 6000);
+            b.before = short(before);
+            prev = on1024(before).filter((x) => x !== 1046);   // e.g. CarPlay media (266): put back afterwards
             const r = await ctx.signals.call(cc, 'connect', { sourceID: 1046, sinkID: 1024 }, 8000);
             b.connect = short(r);
             conn = r && r.mainConnectionID;
@@ -136,7 +139,14 @@ async function tone(ctx, log, say) {
         } catch (e) { b.error = String((e && e.message) || e); }
         try {
             if (cc && conn) b.disconnect = short(await ctx.signals.call(cc, 'disconnect', { mainConnectionID: conn }, 8000));   // only our own connection
-            if (cc) b.after = short(await ctx.signals.call(cc, 'getListMainConnections', {}, 6000));
+            if (cc) {
+                await wait(500);
+                const after = await ctx.signals.call(cc, 'getListMainConnections', {}, 6000);
+                const now = on1024(after);
+                b.restored = [];
+                for (const src of prev) if (now.indexOf(src) < 0) b.restored.push([src, short(await ctx.signals.call(cc, 'connect', { sourceID: src, sinkID: 1024 }, 8000))]);
+                b.after = short(b.restored.length ? await ctx.signals.call(cc, 'getListMainConnections', {}, 6000) : after);
+            }
         } catch (e) { b.disconnectError = String((e && e.message) || e); }
         try { cc && cc.shutdown && cc.shutdown(); } catch (e) { /* ignore */ }
     }

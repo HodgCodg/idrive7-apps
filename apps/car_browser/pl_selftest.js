@@ -50,16 +50,20 @@ function lookup(name) {
     });
 }
 
-function httpsGet(url, maxBytes, timeout) {
+function httpsGet(url, maxBytes, timeout, ip, accept) {
     return new Promise((resolve) => {
         const t0 = ms();
-        let bytes = 0, done = false, first = null;
-        const fin = (r) => { if (done) return; done = true; r.url = url; r.ms = ms() - t0; r.bytes = bytes; if (first) r.ttfbMs = first; if (r.ms > 0 && bytes > 0) r.mbps = Math.round(bytes * 8 / r.ms / 10) / 100; resolve(r); };
+        let bytes = 0, done = false, first = null, body = '';
+        const fin = (r) => { if (done) return; done = true; r.url = url; if (ip) r.ip = ip; r.ms = ms() - t0; r.bytes = bytes; if (first) r.ttfbMs = first; if (r.ms > 0 && bytes > 0) r.mbps = Math.round(bytes * 8 / r.ms / 10) / 100; resolve(r); };
         const u = require('url').parse(url);   // Node 8: https.get(url, options, cb) does not exist yet
-        const req = https.get({ protocol: u.protocol, hostname: u.hostname, port: u.port, path: u.path, headers: { 'User-Agent': 'car-browser-selftest' }, timeout: timeout || 15000 }, (res) => {
+        // ip: connect to this address but verify the certificate for the URL's name (our own DNS answer)
+        const headers = { 'User-Agent': 'car-browser-selftest', Host: u.host };
+        if (accept) headers.Accept = accept;
+        const req = https.get({ protocol: u.protocol, hostname: ip || u.hostname, servername: u.hostname, port: u.port, path: u.path, headers, timeout: timeout || 15000 }, (res) => {
             first = ms() - t0;
+            if (accept) res.on('data', (d) => { if (body.length < 4000) body += d; });
             res.on('data', (d) => { bytes += d.length; if (maxBytes && bytes >= maxBytes) { fin({ ok: true, status: res.statusCode, note: 'capped' }); req.abort(); } });
-            res.on('end', () => fin({ ok: res.statusCode < 400, status: res.statusCode, location: res.headers.location }));
+            res.on('end', () => fin({ ok: res.statusCode < 400, status: res.statusCode, location: res.headers.location, body: accept ? body : undefined }));
             res.on('error', (e) => fin({ ok: false, err: e.code || e.message }));
         });
         req.on('timeout', () => { fin({ ok: false, err: 'timeout' }); req.abort(); });
@@ -187,6 +191,25 @@ async function audio() {
     return r;
 }
 
+/** the system lookup fails for apps (resolv.conf points at 127.0.0.1): can the app resolve names itself? */
+function resolveWith(servers, name) {
+    return new Promise((resolve) => {
+        const t0 = ms();
+        let R;
+        try { R = new dns.Resolver(); if (servers) R.setServers(servers); } catch (e) { return resolve({ ok: false, err: String(e.message || e) }); }
+        const t = setTimeout(() => { try { R.cancel(); } catch (e) { /* ignore */ } resolve({ ok: false, err: 'timeout', ms: ms() - t0 }); }, 6000);
+        R.resolve4(name, (e, a) => { clearTimeout(t); resolve(e ? { ok: false, err: e.code || e.message, ms: ms() - t0 } : { ok: true, a: a.slice(0, 4), ms: ms() - t0 }); });
+    });
+}
+
+async function doh(name) {
+    const r = await httpsGet('https://1.1.1.1/dns-query?name=' + encodeURIComponent(name) + '&type=A', 0, 8000, null, 'application/dns-json');
+    try { r.a = (JSON.parse(r.body).Answer || []).filter((x) => x.type === 1).map((x) => x.data).slice(0, 4); } catch (e) { r.parse = String(e.message || e); }
+    delete r.body;
+    r.ok = !!(r.a && r.a.length);
+    return r;
+}
+
 async function network() {
     const r = { ifaces: {}, route: rd('/proc/net/route', 2500), resolv: rd('/etc/resolv.conf', 400), listen: [] };
     const ni = os.networkInterfaces();
@@ -204,6 +227,19 @@ async function network() {
     r.https.push(await httpsGet('https://www.youtube.com/', 100000, 12000));
     r.https.push(await httpsGet('https://github.com/', 100000, 12000));
     r.speed = await httpsGet('https://speed.cloudflare.com/__down?bytes=8000000', 8000000, 25000);
+    // our own name resolution: c-ares against public servers / the hotspot's gateway, and DNS over HTTPS to 1.1.1.1
+    r.resolvers = {};
+    const gw = [];
+    Object.keys(ni).forEach((k) => ni[k].forEach((a) => { if (a.family === 'IPv4' && /^wlan/.test(k)) gw.push(a.address.replace(/\.\d+$/, '.1')); }));
+    for (const sv of [null, ['1.1.1.1'], ['8.8.8.8']].concat(gw.map((g) => [g]))) r.resolvers[sv ? sv.join(',') : 'system (c-ares)'] = await resolveWith(sv, 'github.com');
+    r.doh = {};
+    for (const n of ['github.com', 'www.youtube.com', 'speed.cloudflare.com']) r.doh[n] = await doh(n);
+    // HTTPS by name with OUR answer (certificate still checked for the name)
+    r.httpsOwnDns = [];
+    const ipOf = (n) => (r.doh[n] && r.doh[n].a && r.doh[n].a[0]) || null;
+    if (ipOf('github.com')) r.httpsOwnDns.push(await httpsGet('https://github.com/', 100000, 12000, ipOf('github.com')));
+    if (ipOf('www.youtube.com')) r.httpsOwnDns.push(await httpsGet('https://www.youtube.com/', 100000, 12000, ipOf('www.youtube.com')));
+    if (ipOf('speed.cloudflare.com')) r.speedOwnDns = await httpsGet('https://speed.cloudflare.com/__down?bytes=8000000', 8000000, 25000, ipOf('speed.cloudflare.com'));
     r.socks = [];
     if (r.tcp[r.tcp.length - 1].ok) { r.socks.push(await socks(1055, 'www.youtube.com', 443)); r.socks.push(await socks(1055, 'github.com', 443)); }
     return r;
