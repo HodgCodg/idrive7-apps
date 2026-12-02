@@ -1,14 +1,44 @@
 {
   "id": "car_browser",
   "title": "Car Browser",
-  "description": "Web browser and YouTube for the head unit. 0.1: self-test that checks what the head unit can do (sound, network, decoders) and reports to the owner",
-  "version": "0.1.0",
+  "description": "Web browser and YouTube for the head unit. 0.2: self-test of what the head unit can do (sound routes, network, decoders) that reports to the owner",
+  "version": "0.2.0",
   "vendor": "custom",
   "loggingId": "OAB2",
   "iconGlyph": "WWW",
   "signals": {
     "de.bmw.infotainment.vehicle.Vehicle2": {
       "statusCarSpeed2": "rs"
+    },
+    "de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer": {
+      "_instances": "OapGenericMedia",
+      "playerState": "rs",
+      "playerCapabilities": "rs",
+      "deviceInfo": "rs",
+      "thirdPartyMode": "rs",
+      "currentItemPath": "rs",
+      "_methods": [
+        "playFile"
+      ]
+    },
+    "de.bmw.infotainment.entertainment.mediasource.MediaSource": {
+      "_instances": "1",
+      "activeSourceId": "rs",
+      "sources": "rs"
+    },
+    "de.bmw.infotainment.am.amsourceinterface.AmSourceControl": {
+      "_instances": "OAPGenericMedia",
+      "SourceAvailabilities": "rs"
+    },
+    "de.bmw.infotainment.entertainment.dynamicmediaplayer.DynamicMediaPlayer": {
+      "_instances": "DynamicMediaPlayerMedia",
+      "currentAudioFocus": "rs",
+      "playerState": "rs",
+      "playerCapabilities": "rs"
+    },
+    "de.bmw.infotainment.am.AudioSystemInformation": {
+      "_instances": "1",
+      "muteTelState": "rs"
     }
   },
   "screens": [
@@ -26,8 +56,8 @@
           "Next page"
         ],
         [
-          "BTN_UPLOAD",
-          "Send now"
+          "BTN_SOUND",
+          "Sound test (1 s tone)"
         ],
         [
           "BTN_SETTINGS",

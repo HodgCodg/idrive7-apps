@@ -135,10 +135,15 @@ async function commands() {
         ['/bin/sh', ['-c', 'ls -l /dev/dri /dev/snd /dev/shm 2>&1 | head -60']],
         ['/bin/sh', ['-c', 'ls /usr/lib/systemd/system /etc/systemd/system 2>&1 | grep -i -E "audio|sound|alsa|pulse|media|avb|stream|bluez|bt|a2dp|uplink|tailscale|renderd|screencast|player|speech|voice|tts" | head -80']],
         ['/bin/sh', ['-c', 'ls /etc/oap /usr/lib/oap-mainapp 2>&1 | head -80']],
+        // which BMW apps/services use the app audio slots, and how (the best example of a working route)
+        ['/bin/sh', ['-c', 'grep -rIl -e OapGenericMedia -e OAPGenericMedia -e OapGenericInterrupt /usr/lib/oap-mainapp /var/opt/public/oap /etc/oap /usr/lib/systemd 2>/dev/null | head -20'], 40000],
+        ['/bin/sh', ['-c', 'for f in $(grep -rIl -e OapGenericMedia -e OAPGenericMedia /usr/lib/oap-mainapp /var/opt/public/oap 2>/dev/null | head -4); do echo "== $f"; grep -n -B2 -A4 -e OapGenericMedia -e OAPGenericMedia "$f" | head -40; done'], 40000],
+        ['/bin/sh', ['-c', 'for u in $(systemctl list-unit-files --no-pager 2>/dev/null | grep -i -E "audio|media|sound|avb|stream|gong|am[-_.]|waveplayer|ias" | cut -d" " -f1 | head -14); do echo "== $u"; systemctl cat $u --no-pager 2>&1 | head -25; done'], 20000],
+        ['/bin/sh', ['-c', 'ls -l /usr/lib/oap-mainapp/preinstalled_apps /var/opt/public/oap 2>&1 | head -60']],
         ['/bin/sh', ['-c', 'ls -la /var/opt /var/opt/hdshare 2>&1 | head -40']],
     ];
     const out = [];
-    for (const c of list) out.push(await sh(c[0], c[1], 6000));
+    for (const c of list) out.push(await sh(c[0], c[1], c[2] || 6000));
     return out;
 }
 
@@ -218,11 +223,24 @@ async function storage() {
     return r;
 }
 
+/** can a program be executed from the places an installer could put one? (noexec mounts answer EACCES) */
+async function execTest(ctx) {
+    const dirs = [ctx && ctx.dataDir, '/dev/shm', '/tmp', '/var/tmp', '/var/opt/hdshare'].filter(Boolean);
+    const r = {};
+    for (const d of dirs) {
+        const f = d + '/.cb-exec-' + process.pid;
+        try { fs.writeFileSync(f, '#!/bin/sh\necho exec-ok\n', { mode: 0o755 }); fs.chmodSync(f, 0o755); const x = await sh(f, [], 4000); r[d] = x.ok ? 'ok' : x.code + ' ' + x.err; }
+        catch (e) { r[d] = 'write ' + (e.code || e.message); }
+        try { fs.unlinkSync(f); } catch (e) { /* ignore */ }
+    }
+    return r;
+}
+
 /** the whole run; each part is isolated so one failure never hides the rest */
 async function run(ctx, log, extra) {
     const t0 = ms();
     const report = { kind: 'car-browser-selftest', app: 'car_browser', version: (extra && extra.version) || null, started: new Date().toISOString(), extra: extra || {} };
-    const parts = [['system', system], ['libs', libs], ['audio', audio], ['storage', storage], ['commands', commands], ['network', network]];
+    const parts = [['system', system], ['libs', libs], ['audio', audio], ['storage', storage], ['exec', () => execTest(ctx)], ['commands', commands], ['network', network]];
     for (const p of parts) {
         const t = ms();
         try { report[p[0]] = await p[1](); } catch (e) { report[p[0]] = { error: String((e && e.stack) || e) }; }
@@ -243,6 +261,11 @@ function summary(r, page) {
         L.push(['PCM: ' + clip(String(a.pcm || '?').replace(/\n/g, ' ; '), 500), 'text']);
         const dev = Object.keys(a.dev || {}).map((k) => k + ' ' + (a.dev[k].mode || '') + ' uid' + a.dev[k].uid + ' R:' + (a.dev[k].openR || '-') + ' RW:' + (a.dev[k].openRW || '-'));
         L.push(['/dev/snd: ' + (dev.join('  |  ') || 'none'), 'text']);
+        const ar = r.audioRoute;
+        if (ar) Object.keys(ar).forEach((k) => L.push([k + ': ' + (ar[k].error ? 'ERROR ' + ar[k].error : (ar[k].available ? 'available' : 'not available') + ' ' + clip(Object.keys(ar[k].values).map((f) => f + '=' + ar[k].values[f]).join(' '), 260)), ar[k].available ? 'accent' : 'warn']));
+        const tn = r.tone;
+        if (tn) (tn.attempts || []).forEach((x) => L.push(['Tone ' + x.path + ': ' + (x.error || (x.reply || '') + ' state ' + (x.playerState || '-') + (x.written === true ? '' : ' (write ' + x.written + ')')), x.error ? 'warn' : 'text']));
+        if (tn && tn.error) L.push(['Tone: ' + tn.error, 'warn']);
         L.push(['Holders: ' + ((a.holders || []).length ? a.holders.join(' ; ') : 'none visible') + ' (processes visible: ' + a.procVisible + ')', 'dim']);
         return L;
     }

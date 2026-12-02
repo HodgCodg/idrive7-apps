@@ -10,6 +10,7 @@ const { Canvas } = require('./kit/canvas');
 const UI = require('./ui');
 const ST = require('./selftest');
 const { PhoneHome } = require('./phonehome');
+const AR = require('./audioroute');
 
 mgu.run({
     async start(ctx) {
@@ -43,6 +44,8 @@ mgu.run({
             repaint();
             try {
                 const report = await ST.run(ctx, log, { version, why });
+                state.step = 'sound routes';
+                try { report.audioRoute = await AR.probe(ctx, log, 6000); } catch (e) { report.audioRoute = { error: String((e && e.stack) || e) }; }
                 state.report = report;
                 home.save('selftest-' + report.started.replace(/[:.]/g, '-') + '.json', report);
             } catch (e) { log.error('self-test: ' + ((e && e.stack) || e)); }
@@ -51,7 +54,19 @@ mgu.run({
         }
 
         ui.onClick('BTN_RUN', () => run('button'));
-        ui.onClick('BTN_UPLOAD', () => repaint());
+        // the one thing that makes sound: a 1 s quiet tone through BMW's own media player, parked only
+        ui.onClick('BTN_SOUND', async () => {
+            if (state.running || state.toning) return;
+            if (parked === false) { state.note = 'Sound test only while parked'; return repaint(); }
+            state.toning = true; state.note = 'Sound test: listen for a short tone...'; repaint();
+            try {
+                const tone = await AR.tone(ctx, log, (m) => { state.note = m; repaint(); });
+                if (state.report) state.report.tone = tone;
+                home.save('tone-' + tone.when.replace(/[:.]/g, '-') + '.json', { kind: 'car-browser-tone', version, tone, audioRoute: state.report && state.report.audioRoute });
+                state.note = 'Sound test done: did you hear a tone? (the result was sent)';
+            } catch (e) { log.error('tone: ' + ((e && e.stack) || e)); state.note = 'Sound test failed: ' + e; }
+            state.toning = false; repaint();
+        });
         ui.onClick('BTN_PAGE', () => { page = UI.PAGES[(UI.PAGES.indexOf(page) + 1) % UI.PAGES.length]; return render(); });
         if (ctx.onTab) ctx.onTab((i) => { if (UI.PAGES[i]) page = UI.PAGES[i]; return render(); });
 

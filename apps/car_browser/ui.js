@@ -41,6 +41,7 @@ function draw(cv, G, t, v, page, summary, parked) {
     G.frame(cv, t, PAGES, PAGES.indexOf(page), [v.running && { text: 'TESTING' }, badge(v)]);
     const p = G.panel(cv, t, 20, G.TOP + 8, W - 40, G.BOTTOM - G.TOP - 16, 'Car Browser ' + (v.version || '') + ' - ' + page);
     const items = [];
+    if (v.note) items.push([v.note, 'accent']);
     if (v.running) items.push(['Running the self-test (' + v.step + ')...', 'accent']);
     else if (!v.report) items.push(['No result yet.', 'dim']);
     items.push(['This build only checks what the head unit can do (sound, network, decoders) and reports it to the owner by itself. The browser comes next.', 'dim']);

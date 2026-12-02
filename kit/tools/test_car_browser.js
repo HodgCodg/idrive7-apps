@@ -20,6 +20,7 @@ process.on('exit', () => fs.rmSync(src, { recursive: true, force: true }));
 const ST = require(path.join(src, 'selftest'));
 const UI = require(path.join(src, 'ui'));
 const { PhoneHome } = require(path.join(src, 'phonehome'));
+const AR = require(path.join(src, 'audioroute'));
 const G = require(path.join(src, 'kit/gauges'));
 const { Recorder: Canvas } = require(path.join(src, 'kit/record'));   // what the GPU renderer gets on the car
 const log = { info: () => {}, warn: (m) => console.log('W', m), error: (m) => console.log('E', m) };
@@ -34,6 +35,20 @@ const get = (port, p, method) => new Promise((res, rej) => { const r = http.requ
     assert(Array.isArray(report.commands) && report.commands.length > 5);
     assert(report.network.tcp.length >= 6 && report.network.dns.length === 5);
     JSON.parse(JSON.stringify(report));
+    // audio route probe + tone with a fake signals layer
+    const calls = [];
+    const fake = { signals: {
+        watch: async (iface, inst, handlers) => { Object.keys(handlers).forEach((f) => handlers[f]({ f, n: 1 })); return { available: true, error: null, shutdown: () => {} }; },
+        proxy: async () => ({ shutdown: () => {} }),
+        on: async (p, n, fn) => { fn('PLAYER_STATE_PLAY'); },
+        call: async (p, m, params) => { calls.push([m, params.path, fs.existsSync(params.path), fs.statSync(params.path).size]); return { EntError: 'OK' }; },
+    }, dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'cb-tone-')) };
+    report.audioRoute = await AR.probe(fake, log, 50);
+    assert(report.audioRoute['MediaPlayer@OapGenericMedia'].available);
+    report.tone = await AR.tone(fake, log);
+    assert(calls.length >= 2 && calls[0][0] === 'playFile' && calls[0][3] === 44 + 44100 * 2, 'tone wav: ' + JSON.stringify(calls[0]));
+    assert(report.tone.attempts[0].playerState && !fs.existsSync(calls[0][1]), 'tone file removed');
+    assert(report.exec && Object.keys(report.exec).length >= 3, 'exec test');
     UI.PAGES.forEach((p) => {
         const cv = new Canvas(UI.W, UI.H);
         cv.own = true;
