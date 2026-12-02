@@ -44,6 +44,8 @@ class Video {
     /** op 19 into a recorded frame (Recorder), x y w h r in the page's logical pixels */
     draw(cv, x, y, w, h, r) {
         if (!this.state.playing || !cv || !cv.u || !cv._grow) return false;
+        // the one safety rule kept: no picture while the car is actually moving (speed unknown = shown); sound goes on
+        if (this.api.parked() === false) return false;
         if (!this._announce()) return false;
         cv._grow(7); const i = cv.n;
         cv.u[i] = OP_VIDEO; cv.f[i + 1] = x; cv.f[i + 2] = y; cv.f[i + 3] = w; cv.f[i + 4] = h; cv.f[i + 5] = r || 0; cv.u[i + 6] = VID;
@@ -61,7 +63,7 @@ class Video {
         const wav = path.join(__dirname, 'assets', 'clip.wav');   // __dirname = this payload's own folder
         let audio = null;
         const play = this.api.native('cbplay', ['assets/clip.h264', FILE, String(seconds || 20), '30'], { timeout: ((seconds || 20) + 15) * 1000 });
-        if (fs.existsSync(wav) && this.api.parked() !== false) {
+        if (fs.existsSync(wav)) {
             // BMW's player reads the file as its own user: a world-readable copy in /tmp
             const tmp = '/tmp/car-browser-clip.wav';
             try { fs.writeFileSync(tmp, fs.readFileSync(wav)); fs.chmodSync(tmp, 0o644); audio = await AR.playRouted(this.api.ctx, this.log, tmp); } catch (e) { audio = { info: { error: String(e) } }; }

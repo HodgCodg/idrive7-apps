@@ -34,7 +34,6 @@ class App {
         this.testTop = 0;
     }
     kick() { this.api.kick(); }
-    parkedLock() { return this.api.parked() === false && this.page !== 'Tests'; }
 
     // ---------------------------------------------------------------- actions
     async ytSearch() {
@@ -78,11 +77,6 @@ class App {
         const tube = this.tube.state();
         const badges = [!this.bridge.connected() && { text: 'SERVER OFFLINE' }, tube.phase === 'playing' && { text: 'PLAYING' }];
         G.frame(cv, t, PAGES, PAGES.indexOf(this.page), badges);
-        if (this.parkedLock()) {
-            cv.text('Car Browser is available when parked.', W / 2, 270, 34, t.text, { align: 'center', font: 'bold' });
-            cv.text('Video and sound stop while the car moves.', W / 2, 320, 24, t.dim, { align: 'center', font: 'label' });
-            return;
-        }
         if (this.edit) return this.drawKeyboard(cv, t);
         if (this.page === 'YouTube') this.drawYouTube(cv, t);
         else if (this.page === 'Web') this.drawWeb(cv, t);
@@ -132,7 +126,7 @@ class App {
         const list = this.yt.results;
         if (this.yt.busy) cv.text('Searching...', 40, ly + 40, 24, t.dim, { font: 'label' });
         else if (this.yt.error) cv.text('Error: ' + clip(cv, this.yt.error, 1300, 22, 'label'), 40, ly + 40, 22, t.warn, { font: 'label' });
-        else if (!list.length) cv.text(this.bridge.connected() ? 'Search for a video. It plays on this head unit, parked only.' : 'Waiting for the server...', 40, ly + 40, 24, t.dim, { font: 'label' });
+        else if (!list.length) cv.text(this.bridge.connected() ? 'Search for a video. It plays on this head unit.' : 'Waiting for the server...', 40, ly + 40, 24, t.dim, { font: 'label' });
         if (this.yt.starting && !this.yt.error) cv.text('Starting: ' + clip(cv, this.yt.starting, 1200, 20, 'label'), 40, BOTTOM - 8, 20, t.accent, { font: 'label' });
         list.slice(this.yt.top, this.yt.top + rows).forEach((it, i) => {
             const y = ly + i * rh;
@@ -196,7 +190,8 @@ class App {
             if (tube.error) L.push(['Error: ' + tube.error, 'label', t.warn]);
         } else if (vs.playing) L.push(['Test clip', 'bold', t.text]);
         else L.push(['Nothing playing. Pick a video on the YouTube tab.', 'label', t.dim]);
-        if (vs.playing && !shown) L.push(['Renderer not ready: ' + JSON.stringify(this.video.gpuInfo()), 'label', t.warn]);
+        if (vs.playing && !shown && this.api.parked() === false) L.push(['Picture hidden while driving. Sound continues.', 'label', t.warn]);
+        else if (vs.playing && !shown) L.push(['Renderer not ready: ' + JSON.stringify(this.video.gpuInfo()), 'label', t.warn]);
         let y = vy + 30;
         L.forEach((l) => wrap(cv, l[0], w, 22, l[1]).forEach((s) => { cv.text(s, x, y, 22, l[2], { font: l[1] }); y += 30; }));
         if (this.tube.proc) G.button(cv, t, x, BOTTOM - 80, Math.min(w, 260), 60, 'Stop', () => this.tube.stop('stopped by you'), { key: 'stop', color: t.cold || t.accent });

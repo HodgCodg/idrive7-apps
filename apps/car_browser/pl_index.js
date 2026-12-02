@@ -41,8 +41,6 @@ function create(api) {
     const bridge = new Bridge(log);
     let app = null;
     const tube = new Tube(Object.assign({}, api, { showVideo: () => { if (app) app.page = 'Player'; api.kick(); } }), video);
-    // parked only: the car moving stops a video
-    const moveWatch = setInterval(() => { if (api.parked() === false && tube.proc) tube.stop('car moving'); }, 1000);
     // the payload's own port (the shell's 8773 routes are fixed): the server's requests channel and the video upload
     let side = null;
     try {
@@ -81,7 +79,6 @@ function create(api) {
 
     async function sound() {
         if (state.running || state.toning) return;
-        if (api.parked() === false) { state.note = 'Sound test only while parked'; return repaint(); }
         state.toning = true; state.note = 'Sound test: listen for a short tone...'; repaint();
         try {
             const tone = await AR.tone(ctx, log, (m) => { state.note = m; repaint(); });
@@ -93,7 +90,7 @@ function create(api) {
     }
 
     function videoTest() {
-        if (video.state.playing || tube.proc || api.parked() === false) return;
+        if (video.state.playing || tube.proc) return;
         video.start(20, (res) => { home.save('video-' + res.when.replace(/[:.]/g, '-') + '.json', { kind: 'car-browser-video', version, payload: api.payloadInfo(), video: res }); repaint(); });
         repaint();
     }
@@ -120,7 +117,7 @@ function create(api) {
         tab(i) { app.tab(i); return render(); },
         run,   // the server's /cb/run
         start() { return run('app start'); },
-        stop() { stopped = true; clearInterval(moveWatch); try { tube.stop('app code replaced'); } catch (e) { /* ignore */ } try { side && side.close(); } catch (e) { /* ignore */ } },
+        stop() { stopped = true; try { tube.stop('app code replaced'); } catch (e) { /* ignore */ } try { side && side.close(); } catch (e) { /* ignore */ } },
     };
 }
 

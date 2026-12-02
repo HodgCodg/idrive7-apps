@@ -5,7 +5,7 @@
  * The head unit's SOME/IP catalog has slots reserved for online apps (MediaPlayer instance "OapGenericMedia",
  * AmSourceControl "OAPGenericMedia"). probe() only READS those interfaces (state, source lists, capabilities).
  * tone() is the one thing that makes sound: BMW's own media player is asked to play a 1 s quiet 440 Hz WAV
- * (MediaPlayer.playFile). Only on the "Sound test" button, only while parked. Every answer is recorded.
+ * (MediaPlayer.playFile). Every answer is recorded.
  * Node 8 syntax.
  */
 const fs = require('fs');

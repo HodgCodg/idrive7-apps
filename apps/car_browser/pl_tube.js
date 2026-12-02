@@ -4,7 +4,7 @@
  * video track, AAC audio track) and forwards their bytes over Tailscale to this payload's port 8774; nothing is
  * rendered or re-encoded there. Here: bin/cbtube converts the audio to WAV for BMW's player (the route that sounds on
  * this car: OAPGenericMedia 1046 -> front sink 1024), decodes the video into the renderer's frame file, and starts the
- * picture when BMW's player reports PLAY, so picture and sound start together. Parked only.
+ * picture when BMW's player reports PLAY, so picture and sound start together.
  *
  *   PUT  /tube/audio?title=..   the audio track (m4a/webm), streamed to /tmp/cb-tube/audio.*
  *   PUT  /tube/video            the video track, streamed; playback starts once audio is ready and some video arrived
@@ -86,7 +86,6 @@ class Tube {
         const s = this.s;
         if (s.phase !== 'receiving' || !s.audioFile) return;
         if (!(s.videoDone || s.videoBytes >= START_BYTES)) return;
-        if (this.api.parked() === false) { s.phase = 'waiting: parked only'; return this.note('not parked: not playing'); }
         s.phase = 'starting';
         this.play().catch((e) => { s.error = String((e && e.stack) || e); s.phase = 'failed'; this.note('failed: ' + e); this.stop('error'); });
     }
