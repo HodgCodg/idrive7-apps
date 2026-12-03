@@ -13,6 +13,7 @@ const { Video } = require('./pl_video');
 const { Tube } = require('./pl_tube');
 const { Bridge } = require('./pl_bridge');
 const { App } = require('./pl_app');
+const { Engine } = require('./pl_engine');
 const fs = require('fs');
 const path = require('path');
 
@@ -53,6 +54,7 @@ function create(api) {
     // the speed-rule switch survives restarts (0 hours = off until switched back on)
     const RULE_FILE = path.join(ctx.dataDir, 'speed-rule.json');
     try { const sr = JSON.parse(fs.readFileSync(RULE_FILE, 'utf8')); video.offForever = !!sr.forever; video.offUntil = Number(sr.until) || 0; } catch (e) { /* none saved: on */ }
+    const engine = new Engine(api, () => !!tube.proc);
     let side = null;
     try {
         side = require('http').createServer((q, r) => {
@@ -60,11 +62,12 @@ function create(api) {
             try {
                 if (u.pathname.indexOf('/tube/') === 0) return tube.handle(q, r, u);
                 if (u.pathname === '/req' || u.pathname === '/resp') return bridge.handle(q, r, u);
+                if (u.pathname.indexOf('/web/') === 0) return engine.handle(q, r, u);
                 if (u.pathname === '/dev/state') {   // read only: what the screen holds, and the log
                     const st = { page: app.page, edit: app.edit, draws, drawErr, parked: api.parked(), bridge: { connected: bridge.connected(), queued: bridge.q.length, waiting: bridge.waiting.size },
                         yt: { busy: app.yt.busy, error: app.yt.error, starting: app.yt.starting, q: app.yt.q, results: app.yt.results.length, top: app.yt.top },
                         web: { title: app.web.doc && app.web.doc.title, items: app.web.doc && app.web.doc.items.length, error: app.web.error },
-                        tube: tube.state(), log: RING.slice(-(Number(u.query.n) || 200)) };
+                        tube: tube.state(), engine: engine.state(), log: RING.slice(-(Number(u.query.n) || 200)) };
                     r.writeHead(200, { 'Content-Type': 'application/json' }); return r.end(JSON.stringify(st));
                 }
                 if (u.pathname === '/dev/speed-rule') {   // ?off_hours=N (1-12) off for N hours; ?off_hours=0 off until ?on=1; no arguments: read only

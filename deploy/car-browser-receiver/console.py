@@ -28,6 +28,33 @@ proxy = load('proxy', 'proxy.py')
 otapush = load('ota_push', 'ota-push.py')
 
 STATE = {'host': None, 'jobs': []}
+ENGINE = os.environ.get('CB_ENGINE_DIR', os.path.join(HERE, '..', '..', 'native', 'car-browser', 'out', 'engine'))
+
+
+def engine_push():
+    """stream the web engine (native/car-browser/build-engine.sh) to the car as a .tar.gz; it unpacks as it arrives"""
+    eng = os.path.abspath(ENGINE)
+    if not os.path.exists(os.path.join(eng, 'chrome-headless-shell')):
+        raise RuntimeError('no engine built: run native/car-browser/build-engine.sh')
+    h = car_host()
+    if not h:
+        raise RuntimeError('car not reachable')
+    p = subprocess.Popen(['tar', '-C', os.path.dirname(eng), '-czf', '-', os.path.basename(eng)], stdout=subprocess.PIPE)
+    sent = [0]
+
+    def chunks():
+        while True:
+            b = p.stdout.read(256 * 1024)
+            if not b:
+                return
+            sent[0] += len(b)
+            yield b
+    t0 = time.time()
+    c = http.client.HTTPConnection(h, 8774, timeout=900)
+    c.request('PUT', '/web/engine', body=chunks(), headers={'Content-Type': 'application/gzip'}, encode_chunked=True)
+    body = c.getresponse().read().decode('utf-8', 'replace')
+    p.wait(timeout=60)
+    return 'sent %.1f MB in %.0f s: %s' % (sent[0] / 1e6, time.time() - t0, body[:800])
 
 
 def job(name, fn):
@@ -97,6 +124,10 @@ def status():
             try:
                 out['car']['tube'] = car(8774, '/tube/state')
                 out['car']['rule'] = car(8774, '/dev/speed-rule')   # no arguments: reads, changes nothing
+                try:
+                    out['car']['engine'] = car(8774, '/web/engine')
+                except Exception:
+                    out['car']['engine'] = None
                 out['car']['side'] = True
             except Exception as e:
                 out['car']['side'] = False; out['car']['sideError'] = str(e)
@@ -128,6 +159,10 @@ def action(a, q):
         else:
             os.makedirs(os.path.dirname(AUTO_OFF), exist_ok=True); open(AUTO_OFF, 'w').close()
         return {'autoPush': not os.path.exists(AUTO_OFF)}
+    if a == 'engine-install':
+        return job('install web engine on car', engine_push)
+    if a == 'engine-test':
+        return job('web engine test on car', lambda: json.dumps(car(8774, '/web/test', 'POST', timeout=300))[:3000])
     if a == 'run-tests':
         return car(8773, '/cb/run')
     if a == 'speed-rule':
@@ -203,6 +238,7 @@ table{width:100%;border-collapse:collapse}td{padding:4px 6px;border-bottom:1px s
 <div class="row"><button class="pri" onclick="act('play',{url:v('yt'),offset:v('off')||0})">Play on car</button><button onclick="search()">Search</button><button class="bad" onclick="act('stop')">Stop</button></div>
 <div id="tube" class="mono"></div><div id="results"></div></section>
 <section><h2>Web page as the car gets it</h2><div class="row"><input id="web" class="wide" placeholder="address or search words"><button onclick="web()">Fetch</button></div><div id="webout"></div></section>
+<section><h2>Web engine on the car (Chrome headless)</h2><div id="engine" class="k"></div><div class="row"><button onclick="if(confirm('Send the ~100 MB engine to the car over its connection?'))act('engine-install')">Install / update engine</button><button onclick="act('engine-test')">Run engine test</button></div></section>
 <section><h2>Server services</h2><table id="svc"></table><pre id="log" style="display:none"></pre></section>
 <section><h2>Activity</h2><div id="jobs"></div></section>
 <section class="wide-sec"><h2>Car reports</h2><table id="reports"></table><pre id="report" style="display:none"></pre></section>
@@ -221,6 +257,7 @@ async function refresh(){let s;try{s=await (await fetch('/api/status')).json()}c
  $('car').innerHTML=c.host?`<table><tr><td class=k>Store build</td><td>${esc(st.version)} (shell ${esc(st.shell)})</td></tr><tr><td class=k>Requests port</td><td>${c.side?'<span class=ok>reachable</span>':'<span class=warn>not reachable</span>'}</td></tr><tr><td class=k>Reports waiting</td><td>${esc(st.queued)}</td></tr></table>`:'<span class=k>'+esc(c.error||'Car asleep or Car Browser closed.')+'</span>';
  const same=p.content&&s.build&&p.content===s.build.content;
  $('code').innerHTML=`<table><tr><td class=k>Car runs</td><td class=mono>${esc(p.kind==='ota'?p.content:p.kind||'-')}${p.pending?' <span class=warn>(proving itself)</span>':''}</td></tr><tr><td class=k>Latest build</td><td class=mono>${esc(s.build.content||s.build.error)} <span class=k>${s.build.files||''} files, ${((s.build.bytes||0)/1e6).toFixed(1)} MB</span> ${c.host?(same?'<span class=ok>up to date</span>':'<span class=warn>newer than car</span>'):''}</td></tr></table>`;
+ const en=c.engine;$('engine').innerHTML=!c.host?'car offline':!en?'car runs code without the engine part':`${en.installed?'<span class=ok>installed</span> '+esc(en.version):en.installing?'<span class=warn>installing</span> '+(en.bytes/1e6).toFixed(0)+' MB received':'<span class=k>not installed</span>'}${en.testing?' <span class=warn>testing...</span>':''}${en.error?'<br><span class=bad>'+esc(en.error)+'</span>':''}<br>pool: ${en.pool?(en.pool.memswUsageMB+' / '+en.pool.memswLimitMB+' MB used (memory+swap), room '+en.pool.roomMB+' MB'):'-'}${en.test?'<pre>'+esc(JSON.stringify({why:en.test.why,skipped:en.test.skipped,stopped:en.test.stopped,pages:(en.test.pages||[]).map(p=>({url:p.url,ms:p.ms,code:p.code,signal:p.signal,png:p.png,peakMB:p.peakDeltaMB,failcnt:p.failcntDelta,err:p.spawnError}))},null,1))+'</pre>':''}`;
  $('auto').innerHTML=s.autoPush?'<span class=ok>on</span>':'<span class=warn>off</span>';
  $('tube').innerHTML=c.host&&tb.phase?`${esc(tb.title||'')} <b>${esc(tb.phase)}</b> ${tb.playingS?Math.floor(tb.playingS/60)+':'+String(tb.playingS%60).padStart(2,'0'):''} <span class=k>audio ${(tb.audioBytes/1e6).toFixed(1)} MB, video ${(tb.videoBytes/1e6).toFixed(1)} MB${tb.videoDone?' (all)':''} ${tb.audioMode?'sound: '+tb.audioMode:''}</span>${tb.error?'<br><span class=bad>'+esc(tb.error)+'</span>':''}`:'';
  $('svc').innerHTML=Object.entries(s.services).map(([u,a])=>`<tr><td>${u}</td><td class="${a==='active'?'ok':'bad'}">${a}</td><td><a onclick="logs('${u}')">log</a>${u!=='car-browser-console'?` &nbsp; <a onclick="act('restart',{unit:'${u}'})">restart</a>`:''}</td></tr>`).join('');
