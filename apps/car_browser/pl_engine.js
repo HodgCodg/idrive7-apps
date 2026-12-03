@@ -1,6 +1,7 @@
 'use strict';
 /**
- * pl_engine.js - a real web engine ON the head unit (Chrome for Testing's chrome-headless-shell, built for the car by
+ * pl_engine.js - a real web engine ON the head unit (Chrome for Testing's chrome-headless-shell, or full Chrome with
+ *   Widevine for DRM sites (build-engine-full.sh; same file name, run with --headless), built for the car by
  * native/car-browser/build-engine.sh). This part installs it and measures whether the car can carry it.
  *
  *   PUT  :8774/web/engine     a .tar.gz of engine/ streamed in, unpacked as it arrives into <dataDir>/engine
@@ -124,7 +125,7 @@ class Engine {
         return {
             bin: path.join(this.dir, 'chrome-headless-shell'), cwd: this.dir,
             env: Object.assign({}, process.env, { FONTCONFIG_FILE: path.join(this.dir, 'fonts.conf'), HOME: this.home }),
-            args: ['--no-sandbox', '--disable-gpu', '--no-zygote', '--single-process', '--disable-dev-shm-usage', '--hide-scrollbars',
+            args: ['--headless', '--no-first-run', '--no-sandbox', '--disable-gpu', '--no-zygote', '--single-process', '--disable-dev-shm-usage', '--hide-scrollbars',
                 '--disable-extensions', '--disable-background-networking', '--user-data-dir=' + path.join(this.home, 'profile'), '--disk-cache-size=30000000',
                 // (no proxy switch: cbweb runs Chrome's proxy itself, with its own name lookups)
                 '--autoplay-policy=no-user-gesture-required',
@@ -173,7 +174,7 @@ class Engine {
         return new Promise((resolve) => {
             const shot = path.join(this.home, 'shot' + i + '.png');
             try { fs.unlinkSync(shot); } catch (e) { /* none */ }
-            const args = ['--no-sandbox', '--disable-gpu', '--no-zygote', '--single-process', '--disable-dev-shm-usage', '--hide-scrollbars',
+            const args = ['--headless', '--no-first-run', '--no-sandbox', '--disable-gpu', '--no-zygote', '--single-process', '--disable-dev-shm-usage', '--hide-scrollbars',
                 '--window-size=1600,520', '--disable-extensions', '--disable-background-networking', '--user-data-dir=' + path.join(this.home, 'profile'),
                 '--disk-cache-size=10000000', '--timeout=20000', '--proxy-server=http://127.0.0.1:' + PROXY_PORT, '--proxy-bypass-list=<-loopback>', '--screenshot=' + shot, url];
             const env = Object.assign({}, process.env, { FONTCONFIG_FILE: path.join(this.dir, 'fonts.conf'), HOME: this.home });
