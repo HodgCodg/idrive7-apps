@@ -42,6 +42,14 @@
         "checkAfterSeconds": 120,
         "healthySeconds": 60
       }
+    },
+    {
+      "id": "car-browser-gpu",
+      "path": "native/car-browser/gpu-access",
+      "title": "GPU video decoding for apps",
+      "description": "Lets apps use the head unit's GPU render node for hardware video decoding (as CarPlay does); Car Browser uses it. The display device stays the system's",
+      "optional": true,
+      "mguHmi": ["ID7"]
     }
   ]
 }
