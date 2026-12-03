@@ -47,6 +47,8 @@ def engine_push(force=False):
     if st.get('installed') and st.get('version') == want and not force:
         return 'not sent: the car has engine %s already (use reinstall to force)' % want
     if want and want.endswith('-full'):
+        if not st.get('rootInstaller'):
+            return 'not sent: the car has no root installer yet (car-browser-gpu tool 1.1.0 from the Store, and a Car Browser update)'
         return engine_push_signed(h, eng, want)
     p = subprocess.Popen(['tar', '-C', os.path.dirname(eng), '-czf', '-', os.path.basename(eng)], stdout=subprocess.PIPE)
     sent = [0]

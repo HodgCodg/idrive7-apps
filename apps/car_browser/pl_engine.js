@@ -120,7 +120,7 @@ class Engine {
         this.dir = fs.existsSync(path.join(ROOT_ENGINE, 'chrome-headless-shell')) ? ROOT_ENGINE : this.own;
         try { this.s.version = fs.readFileSync(path.join(this.dir, 'VERSION'), 'utf8').trim(); this.s.installed = fs.existsSync(path.join(this.dir, 'chrome-headless-shell')); } catch (e) { this.s.installed = false; this.s.version = null; }
     }
-    state() { return Object.assign({ pool: pool() }, this.s); }
+    state() { return Object.assign({ pool: pool(), rootInstaller: fs.existsSync(ENGINE_SOCK), dir: this.dir }, this.s); }
     /** how to run Chrome live (pl_web.js): the same switches as the test, plus a normal browser ID (Google sends
      *  "HeadlessChrome" to a robot check) */
     chrome() {
@@ -179,7 +179,7 @@ class Engine {
      *  checks the signature and the archive's sha256 and unpacks it outside the app's quota. Then the old engine in
      *  the data folder is removed (it is what filled the quota). */
     installRoot(req, done) {
-        if (!fs.existsSync(ENGINE_SOCK)) return done(new Error('the car-browser-gpu tool (1.1.0 or later) is not installed: install it from the Store'));
+        if (!fs.existsSync(ENGINE_SOCK)) { this.s.error = 'install: the car-browser-gpu tool (1.1.0 or later) is not installed'; req.resume(); return done(new Error(this.s.error)); }
         this.s.installing = true; this.s.error = null; this.s.bytes = 0;
         const t0 = Date.now();
         let answer = '', finished = false;
