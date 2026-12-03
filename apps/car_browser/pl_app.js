@@ -128,7 +128,9 @@ class App {
 
     drawYouTube(cv, t) {
         const G = this.G, y0 = TOP + 10;
-        this.field(cv, t, 20, y0, 1170, 54, 'yt', 'Search YouTube');
+        this.field(cv, t, 20, y0, 920, 54, 'yt', 'Search YouTube');
+        // YouTube's own TV interface in the live browser (the Web tab)
+        if (this.live && this.live.installed()) G.button(cv, t, 956, y0, 230, 54, 'YouTube TV', () => this.openTv(), { key: 'yttv', color: t.cold || t.accent });
         G.button(cv, t, 1206, y0, 180, 54, 'Search', () => this.ytSearch(), { key: 'ytgo', color: t.cold || t.accent, busy: this.yt.busy });
         const rows = 6, rh = 62, ly = y0 + 66;
         const list = this.yt.results;
@@ -267,6 +269,8 @@ class App {
         }
         this.kick();
     }
+    /** YouTube's TV interface in the live browser, on the Web tab */
+    openTv() { this.live.open('https://www.youtube.com/tv', W, H - PAGE_Y); this.tab(1); }
     /** a tap on none of the app's buttons: on the live page, a click there */
     onTap(x, y) { if (this.page === 'Web' && !this.edit && this.live && this.live.s.on && y >= PAGE_Y) this.live.tap(x, y - PAGE_Y); }
     /** a drag: the live page scrolls with the finger */
@@ -274,11 +278,11 @@ class App {
     /** the live page: an address bar, then Chrome's picture of the page */
     drawLive(cv, t) {
         const G = this.G, L = this.live.s, y = TOP + 4, h = 48;
-        cv.roundRect(16, y, 740, h, 10, '#ffffff14');
+        cv.roundRect(16, y, 680, h, 10, '#ffffff14');
         const shown = L.title && L.title !== L.url && !/^about:/.test(L.title) ? L.title + '  -  ' + L.url.replace(/^https?:\/\//, '') : L.url;
-        cv.text(clip(cv, (L.loading ? 'Loading...  ' : '') + (shown || 'Starting the browser...'), 710, 20, 'label'), 30, y + 31, 20, t.text, { font: 'label' });
-        cv.target(16, y, 740, h, () => { this.text.web = L.url || ''; this.edit = 'web'; this.kick(); }, 'lurl');
-        G.button(cv, t, 768, y, 150, h, 'YouTube', () => this.live.open('https://www.youtube.com/tv', W, H - PAGE_Y), { key: 'ltv', color: t.cold || t.accent });
+        cv.text(clip(cv, (L.loading ? 'Loading...  ' : '') + (shown || 'Starting the browser...'), 650, 20, 'label'), 30, y + 31, 20, t.text, { font: 'label' });
+        cv.target(16, y, 680, h, () => { this.text.web = L.url || ''; this.edit = 'web'; this.kick(); }, 'lurl');
+        G.button(cv, t, 708, y, 210, h, 'YouTube TV', () => this.openTv(), { key: 'ltv', color: t.cold || t.accent });
         G.button(cv, t, 930, y, 150, h, 'Back', () => this.live.cmd('back'), { key: 'lback' });
         G.button(cv, t, 1092, y, 170, h, L.loading ? 'Stop' : 'Reload', () => this.live.cmd(L.loading ? 'stopload' : 'reload'), { key: 'lreload' });
         G.button(cv, t, 1274, y, 150, h, 'Exit', () => { this.live.close('closed by you'); this.kick(); }, { key: 'lexit' });
