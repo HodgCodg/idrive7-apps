@@ -10,6 +10,10 @@
 //!   pause / resume     hold the picture / go on from where it stopped
 //!   stop               end
 //! While playing it prints `pos <media-ms>` twice a second, and one JSON line of statistics at the end.
+//!
+//! Decoding is on the GPU (VA-API on the render node, through the unit's own libva: src/va.rs) when the app may open
+//! the render node (the car-browser-gpu tool) and the GPU takes the codec; otherwise in software. Only the frames that
+//! are shown are copied back from the GPU. CB_HW=0 forces software. The statistics say which (`hw`).
 
 use ffmpeg_sys_next as ff;
 use std::ffi::{c_int, c_void};
@@ -24,6 +28,79 @@ use cbnative::mgvf::{self, FrameFile};
 fn planes(f: *const ff::AVFrame) -> [(*const u8, usize); 3] {
     let f = unsafe { &*f };
     [0, 1, 2].map(|i| (f.data[i] as *const u8, f.linesize[i] as usize))
+}
+
+/// the GPU's decoder for this codec context, if it can be had: (device reference, why not)
+unsafe fn gpu(cx: *mut ff::AVCodecContext) -> Result<String, String> {
+    if std::env::var("CB_HW").map(|v| v == "0").unwrap_or(false) {
+        return Err("CB_HW=0".into());
+    }
+    let node = std::env::var("CB_HW_NODE").unwrap_or_else(|_| "/dev/dri/renderD128".into());
+    let c = std::ffi::CString::new(node.clone()).unwrap();
+    let fd = libc::open(c.as_ptr(), libc::O_RDWR | libc::O_CLOEXEC);
+    if fd < 0 {
+        return Err(format!("{}: {}", node, std::io::Error::last_os_error()));
+    }
+    libc::close(fd);
+    let (libs, missing) = cbnative::va::load()?;
+    let mut dev: *mut ff::AVBufferRef = ptr::null_mut();
+    let r = ff::av_hwdevice_ctx_create(&mut dev, ff::AVHWDeviceType::AV_HWDEVICE_TYPE_VAAPI, c.as_ptr(), ptr::null_mut(), 0);
+    if r < 0 || dev.is_null() {
+        return Err(format!("VA-API device on {} ({}): error {}", node, libs, r));
+    }
+    (*cx).hw_device_ctx = dev;
+    (*cx).get_format = Some(pick_format);
+    Ok(format!("vaapi {}{}", libs, if missing.is_empty() { String::new() } else { format!(" (lacks {})", missing.join(",")) }))
+}
+
+/// the GPU's surfaces when the decoder offers them, else its first software format
+unsafe extern "C" fn pick_format(_cx: *mut ff::AVCodecContext, fmts: *const ff::AVPixelFormat) -> ff::AVPixelFormat {
+    let mut p = fmts;
+    while *p != ff::AVPixelFormat::AV_PIX_FMT_NONE {
+        if *p == ff::AVPixelFormat::AV_PIX_FMT_VAAPI {
+            return *p;
+        }
+        p = p.add(1);
+    }
+    let mut p = fmts;
+    while *p != ff::AVPixelFormat::AV_PIX_FMT_NONE {
+        let d = ff::av_pix_fmt_desc_get(*p);
+        if !d.is_null() && (*d).flags & ff::AV_PIX_FMT_FLAG_HWACCEL as u64 == 0 {
+            return *p;
+        }
+        p = p.add(1);
+    }
+    *fmts
+}
+
+/// a frame into the frame file: I420 as it is, NV12 (the GPU's) with its chroma split
+fn show(out: &mut FrameFile, f: *const ff::AVFrame) -> Result<(), String> {
+    let fmt = unsafe { (*f).format };
+    if fmt == ff::AVPixelFormat::AV_PIX_FMT_YUV420P as c_int || fmt == ff::AVPixelFormat::AV_PIX_FMT_YUVJ420P as c_int {
+        out.put(planes(f));
+        return Ok(());
+    }
+    if fmt != ff::AVPixelFormat::AV_PIX_FMT_NV12 as c_int {
+        return Err(format!("pixel format {}", fmt));
+    }
+    let (w, h) = (out.w, out.h);
+    let [(sy, ly), (suv, luv), _] = planes(f);
+    let (y, u, v) = out.next();
+    unsafe {
+        for r in 0..h {
+            ptr::copy_nonoverlapping(sy.add(r * ly), y.as_mut_ptr().add(r * w), w);
+        }
+        for r in 0..h / 2 {
+            let src = std::slice::from_raw_parts(suv.add(r * luv), w);
+            let (du, dv) = (&mut u[r * w / 2..(r + 1) * w / 2], &mut v[r * w / 2..(r + 1) * w / 2]);
+            for (i, p) in src.chunks_exact(2).enumerate() {
+                du[i] = p[0];
+                dv[i] = p[1];
+            }
+        }
+    }
+    out.publish();
+    Ok(())
 }
 
 /// input: a pipe (no seeking) read straight from its fd
@@ -156,11 +233,16 @@ fn play(input: &str, frame_file: &str, start_ms: f64) -> Result<String, String> 
         }
         let cx = ff::avcodec_alloc_context3(codec);
         ff::avcodec_parameters_to_context(cx, (*st).codecpar);
-        (*cx).thread_count = 3;
-        (*cx).thread_type = (ff::FF_THREAD_FRAME | ff::FF_THREAD_SLICE) as c_int;
+        let hw = gpu(cx);
+        if hw.is_err() {
+            (*cx).thread_count = 3;
+            (*cx).thread_type = (ff::FF_THREAD_FRAME | ff::FF_THREAD_SLICE) as c_int;
+        }
         if ff::avcodec_open2(cx, codec, ptr::null_mut()) < 0 {
             return Err("video decoder open".into());
         }
+        let sw = ff::av_frame_alloc(); // a GPU frame copied back, to show
+        let mut on_gpu = 0u64;
         let open_ms = t0.elapsed().as_millis();
         let pkt = ff::av_packet_alloc();
         let fr = ff::av_frame_alloc();
@@ -186,11 +268,19 @@ fn play(input: &str, frame_file: &str, start_ms: f64) -> Result<String, String> 
             }
             while !clock.stop && ff::avcodec_receive_frame(cx, fr) == 0 {
                 decoded += 1;
-                let fmt = (*fr).format;
-                if fmt != ff::AVPixelFormat::AV_PIX_FMT_YUV420P as c_int && fmt != ff::AVPixelFormat::AV_PIX_FMT_YUVJ420P as c_int {
-                    err = format!("pixel format {}", fmt);
-                    break 'outer;
+                let on_hw = (*fr).format == ff::AVPixelFormat::AV_PIX_FMT_VAAPI as c_int;
+                if on_hw {
+                    on_gpu += 1;
                 }
+                // the picture to show: the GPU's copied back (only when it is shown)
+                let fetch = |fr: *mut ff::AVFrame| -> Result<*const ff::AVFrame, String> {
+                    if !on_hw {
+                        return Ok(fr);
+                    }
+                    ff::av_frame_unref(sw);
+                    let r = ff::av_hwframe_transfer_data(sw, fr, 0);
+                    if r < 0 { Err(format!("GPU frame copy: error {}", r)) } else { Ok(sw) }
+                };
                 let ts = if (*fr).best_effort_timestamp == ff::AV_NOPTS_VALUE { 0 } else { (*fr).best_effort_timestamp };
                 let pts = ts as f64 * tb.num as f64 / tb.den as f64;
                 if pts + 0.001 < start {
@@ -199,6 +289,13 @@ fn play(input: &str, frame_file: &str, start_ms: f64) -> Result<String, String> 
                 }
                 if out.is_none() {
                     let (w, h) = (((*fr).width & !1) as usize, ((*fr).height & !1) as usize);
+                    let pic = match fetch(fr) {
+                        Ok(p) => p,
+                        Err(e) => {
+                            err = e;
+                            break 'outer;
+                        }
+                    };
                     match mgvf::map(frame_file, w, h, 1, 0) {
                         Ok(f) => out = Some(f),
                         Err(e) => {
@@ -206,7 +303,10 @@ fn play(input: &str, frame_file: &str, start_ms: f64) -> Result<String, String> 
                             break 'outer;
                         }
                     }
-                    out.as_mut().unwrap().put(planes(fr)); // the first picture, still
+                    if let Err(e) = show(out.as_mut().unwrap(), pic) {
+                        err = e; // the first picture, still
+                        break 'outer;
+                    }
                     let _ = writeln!(stdout.lock(), "ready {} {}", w, h);
                     let _ = stdout.lock().flush();
                     while clock.go.is_none() && !clock.stop {
@@ -237,7 +337,10 @@ fn play(input: &str, frame_file: &str, start_ms: f64) -> Result<String, String> 
                         }
                         break;
                     }
-                    out.as_mut().unwrap().put(planes(fr));
+                    if let Err(e) = fetch(fr).and_then(|p| show(out.as_mut().unwrap(), p)) {
+                        err = e;
+                        break 'outer;
+                    }
                     shown += 1;
                     break;
                 }
@@ -257,8 +360,9 @@ fn play(input: &str, frame_file: &str, start_ms: f64) -> Result<String, String> 
         let name = std::ffi::CStr::from_ptr((*codec).name).to_string_lossy().into_owned();
         let (w, h) = out.as_ref().map(|o| (o.w, o.h)).unwrap_or((0, 0));
         let stats = format!(
-            "{{\"ok\":{},\"err\":{:?},\"codec\":{:?},\"w\":{},\"h\":{},\"decoded\":{},\"shown\":{},\"dropped\":{},\"skippedBeforeStart\":{},\"maxLateMs\":{:.0},\"openMs\":{},\"playedS\":{:.1},\"cpuCores\":{:.2},\"maxRssKB\":{},\"eof\":{},\"startMs\":{:.0}}}",
-            err.is_empty(), err, name, w, h, decoded, shown, dropped, skipped, max_late * 1000.0, open_ms, wall, if wall > 0.0 { cpu / wall } else { 0.0 }, ru.ru_maxrss, eof, start_ms
+            "{{\"ok\":{},\"err\":{:?},\"codec\":{:?},\"w\":{},\"h\":{},\"decoded\":{},\"shown\":{},\"dropped\":{},\"skippedBeforeStart\":{},\"maxLateMs\":{:.0},\"openMs\":{},\"playedS\":{:.1},\"cpuCores\":{:.2},\"maxRssKB\":{},\"eof\":{},\"startMs\":{:.0},\"hw\":{:?},\"gpuFrames\":{}}}",
+            err.is_empty(), err, name, w, h, decoded, shown, dropped, skipped, max_late * 1000.0, open_ms, wall, if wall > 0.0 { cpu / wall } else { 0.0 }, ru.ru_maxrss, eof, start_ms,
+            match &hw { Ok(h) => h.clone(), Err(e) => format!("software ({})", e) }, on_gpu
         );
         if err.is_empty() { Ok(stats) } else { Err(stats) }
     }
