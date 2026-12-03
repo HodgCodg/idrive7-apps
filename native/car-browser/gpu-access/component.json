@@ -1,0 +1,22 @@
+{
+  "id": "car-browser-gpu",
+  "kind": "tool",
+  "version": "1.0.0",
+  "title": "GPU video decoding for apps",
+  "description": "Lets apps use the head unit's GPU render node (hardware video decoding, as CarPlay uses): Car Browser plays video with it. The display device stays the system's",
+  "optional": true,
+  "uninstallable": true,
+  "mguHmi": ["ID7"],
+  "requires": { "mgu-deploy": "0.6.1" },
+  "files": [
+    { "path": "car-browser-gpu.sh", "mode": "0755" }
+  ],
+  "units": [
+    { "name": "car-browser-gpu.service" }
+  ],
+  "enable": [
+    { "unit": "car-browser-gpu.service", "target": "oapcontroller.service" }
+  ],
+  "restart": ["car-browser-gpu.service"],
+  "postInstall": ["car-browser-gpu.sh"]
+}

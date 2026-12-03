@@ -1,0 +1,14 @@
+# Car Browser's GPU access (native/car-browser/gpu-access/component.json): at every start, apps may open the GPU's
+# render node for hardware video decoding.
+[Unit]
+Description=GPU render node for apps (hardware video decoding)
+After=systemd-udevd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=root
+ExecStart=/bin/sh /var/opt/car-browser-gpu/current/car-browser-gpu.sh
+
+[Install]
+WantedBy=oapcontroller.service

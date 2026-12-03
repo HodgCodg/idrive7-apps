@@ -109,6 +109,8 @@ function create(api) {
             try { report.audioRoute = await AR.probe(ctx, log, 6000); } catch (e) { report.audioRoute = { error: String((e && e.stack) || e) }; }
             try { report.audioManager = await AR.manager(ctx, log); } catch (e) { report.audioManager = { error: String(e) }; }
             try { report.native = await api.native('cbprobe', [], { timeout: 10000 }); } catch (e) { report.native = { error: String(e) }; }
+            // the GPU's hardware video decoder: reachable (car-browser-gpu tool), and which profiles it decodes
+            try { report.vaapi = await api.native('cbva', [], { timeout: 10000 }); } catch (e) { report.vaapi = { error: String(e) }; }
             try { report.quota = quotaProbe(ctx.dataDir); } catch (e) { report.quota = { error: String(e) }; }
             report.payload = api.payloadInfo();
             state.report = report;
