@@ -31,12 +31,13 @@ static volatile sig_atomic_t stop_flag;
 static void on_sig(int s) { (void)s; stop_flag = 1; }
 
 /* ---- a file that may still be growing: reads wait for more bytes until <path>.done exists ---- */
-typedef struct { int fd; char done[600]; long waits; } growing;
+typedef struct { int fd; char done[600]; long waits; int pipe; } growing;   /* pipe: "fd:N", a stream (no file, no seeking) */
 static int g_read(void *op, uint8_t *buf, int n) {
     growing *g = op;
     for (;;) {
         ssize_t r = read(g->fd, buf, n);
         if (r > 0) return (int)r;
+        if (g->pipe) { if (r < 0 && errno == EINTR) continue; return r == 0 ? AVERROR_EOF : AVERROR(errno); }
         if (r < 0 && errno != EINTR) return AVERROR(errno);
         if (access(g->done, F_OK) == 0) { r = read(g->fd, buf, n); return r > 0 ? (int)r : AVERROR_EOF; }
         if (stop_flag) return AVERROR_EXIT;
@@ -46,6 +47,7 @@ static int g_read(void *op, uint8_t *buf, int n) {
 }
 static int64_t g_seek(void *op, int64_t off, int whence) {
     growing *g = op;
+    if (g->pipe) return -1;
     if (whence == AVSEEK_SIZE) {
         if (access(g->done, F_OK) != 0) return -1;   /* size unknown while it grows */
         struct stat st; return fstat(g->fd, &st) ? -1 : st.st_size;
@@ -58,11 +60,13 @@ static int64_t g_seek(void *op, int64_t off, int whence) {
     return lseek(g->fd, off, whence);
 }
 static AVFormatContext *open_input(const char *path, growing *g) {
-    g->fd = open(path, O_RDONLY);
+    if (!strncmp(path, "fd:", 3)) { g->fd = atoi(path + 3); g->pipe = 1; }
+    else g->fd = open(path, O_RDONLY);
     if (g->fd < 0) return NULL;
     snprintf(g->done, sizeof g->done, "%s.done", path);
     uint8_t *iob = av_malloc(1 << 16);
-    AVIOContext *io = avio_alloc_context(iob, 1 << 16, 0, g, g_read, NULL, g_seek);
+    AVIOContext *io = avio_alloc_context(iob, 1 << 16, 0, g, g_read, NULL, g->pipe ? NULL : g_seek);
+    if (g->pipe) io->seekable = 0;
     AVFormatContext *fc = avformat_alloc_context();
     fc->pb = io;
     if (avformat_open_input(&fc, NULL, NULL, NULL) < 0) return NULL;

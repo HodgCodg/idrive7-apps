@@ -73,17 +73,23 @@ class Tube {
             return;
         }
         if (u.pathname === '/tube/video' && req.method === 'PUT') {
-            const f = path.join(DIR, 'video.mp4');
-            this.note('receiving video');
-            const t = setInterval(() => this.maybeStart(), 300);
-            this.receive(req, f, 'videoBytes').then((size) => {
-                clearInterval(t);
-                fs.writeFileSync(f + '.done', '');
-                this.s.videoDone = true;
-                this.note('video received (' + (this.s.videoBytes / 1048576).toFixed(1) + ' MB)');
-                this.maybeStart();
-                send(200, { ok: true, bytes: size, counted: this.s.videoBytes });
-            }).catch((e) => { clearInterval(t); send(500, { error: String(e) }); });
+            // the video goes straight into the player through a pipe: /tmp is RAM here, charged to the app's (full)
+            // memory pool, so a long video must never land in a file. TCP backpressure paces the server.
+            if (this.s.phase !== 'receiving' || !this.s.audioFile) { req.resume(); return send(409, { error: 'audio first (phase ' + this.s.phase + ')' }); }
+            this.note('video streaming in');
+            this.vreq = req;
+            let n = 0;
+            req.on('data', (d) => { n += d.length; this.s.videoBytes = n; });
+            req.on('aborted', () => this.note('video: upload aborted after ' + n + ' bytes'));
+            req.on('end', () => { this.s.videoDone = true; this.note('video: all ' + n + ' bytes arrived'); });
+            let answered = false;
+            const answer = (code, o) => { if (!answered) { answered = true; send(code, o); } };
+            req.on('end', () => answer(200, { ok: true, bytes: n }));
+            this.s.phase = 'starting';
+            this.play(req, (e) => answer(500, { error: String(e), bytes: n })).catch((e) => {
+                const s = this.s; s.error = String((e && e.stack) || e); s.phase = 'failed'; this.note('failed: ' + e); this.stop('error');
+                answer(500, { error: String(e), bytes: n });
+            });
             return;
         }
         send(404, { error: 'not found' });
@@ -91,17 +97,20 @@ class Tube {
 
     maybeStart() {
         const s = this.s;
-        if (s.phase !== 'receiving' || !s.audioFile) return;
-        if (!(s.videoDone || s.videoBytes >= START_BYTES)) return;
-        s.phase = 'starting';
+        return;   // video now starts when its stream arrives (/tube/video)
+        // eslint-disable-next-line no-unreachable
         this.play().catch((e) => { s.error = String((e && e.stack) || e); s.phase = 'failed'; this.note('failed: ' + e); this.stop('error'); });
     }
 
-    async play() {
+    async play(src, onPipeError) {
         const s = this.s;
         this.api.showVideo();   // the app's page goes to Video
         this.video.begin();
-        const p = this.proc = cp.spawn(BIN, ['play', path.join(DIR, 'video.mp4'), this.video.file()], { stdio: ['pipe', 'pipe', 'pipe'] });
+        const p = this.proc = cp.spawn(BIN, ['play', 'fd:3', this.video.file()], { stdio: ['pipe', 'pipe', 'pipe', 'pipe'] });
+        const sink = p.stdio[3];
+        sink.on('error', (e) => { if (e.code !== 'EPIPE') this.note('video pipe: ' + e.message); try { src.unpipe(sink); src.destroy(); } catch (e2) { /* ignore */ } if (onPipeError) onPipeError(e); });
+        p.stdin.on('error', () => { /* player gone */ });
+        src.pipe(sink);
         let buf = '', ready = null;
         const readyP = new Promise((r) => { ready = r; });
         p.stdout.on('data', (d) => {
@@ -147,6 +156,7 @@ class Tube {
     async stop(why) {
         const s = this.s;
         if (this.proc) { try { this.proc.stdin.write('stop\n'); } catch (e) { /* ignore */ } const pp = this.proc; setTimeout(() => { try { pp.kill('SIGKILL'); } catch (e) { /* ignore */ } }, 3000); }
+        if (this.vreq) { const q = this.vreq; this.vreq = null; try { q.destroy(); } catch (e) { /* ignore */ } }   // the server stops sending
         if (this.route) { const r = this.route; this.route = null; try { s.audio = await r.stop(); } catch (e) { /* ignore */ } }
         if (s.phase === 'playing' || s.phase === 'starting') {
             s.phase = 'stopped: ' + why;
