@@ -38,8 +38,9 @@ def build():
         if re.match(r'pl_[A-Za-z0-9_]+\.js$', n):
             files.append((n, os.path.join(APP, n), '644'))
     if os.path.isdir(NATIVE):
-        for n in sorted(os.listdir(NATIVE)):
-            files.append(('bin/' + n, os.path.join(NATIVE, n), '755'))
+        for n in sorted(os.listdir(NATIVE)):   # the helper programs only (out/ also holds the engine build: dl/, engine/)
+            if os.path.isfile(os.path.join(NATIVE, n)):
+                files.append(('bin/' + n, os.path.join(NATIVE, n), '755'))
     if os.path.isdir(ASSETS):
         for n in sorted(os.listdir(ASSETS)):
             files.append(('assets/' + n, os.path.join(ASSETS, n), '644'))
