@@ -1,0 +1,14 @@
+# Car Browser's web engine installer (native/car-browser/gpu-access/engine-service.js): unpacks a signed engine the
+# app hands it over a local socket into /var/opt/public/car-browser-engine (outside the app's disk quota).
+[Unit]
+Description=Car Browser engine installer (local socket, signed archives only)
+After=local-fs.target
+
+[Service]
+User=root
+ExecStart=/usr/bin/node /var/opt/car-browser-gpu/current/engine-service.js
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=oapcontroller.service

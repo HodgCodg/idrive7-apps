@@ -19,7 +19,9 @@ const zlib = require('zlib');
 const cp = require('child_process');
 
 const MIN_ROOM_MB = 400;
-const PROXY_PORT = 8775;   // pl_netproxy: name lookups the car's system cannot do
+const PROXY_PORT = 8775;
+const ROOT_ENGINE = '/var/opt/public/car-browser-engine/engine';   // installed by the car-browser-gpu tool
+const ENGINE_SOCK = '/run/car-browser-engine/engine.sock';   // pl_netproxy: name lookups the car's system cannot do
 const PAGES = ['https://example.com/', 'https://en.wikipedia.org/wiki/BMW_5_Series_(G30)'];
 
 function rmrf(p) {
@@ -104,7 +106,8 @@ class Engine {
     constructor(api, busy) {
         this.api = api; this.log = api.log; this.busy = busy || (() => false);
         const dd = api.ctx.dataDir || require('os').tmpdir();
-        this.dir = path.join(dd, 'engine');
+        this.own = path.join(dd, 'engine');   // in the app's data folder (its disk quota: about 300 MB)
+        this.dir = this.own;
         this.home = path.join(dd, 'engine-home');
         this.s = { installing: false, installed: false, version: null, bytes: 0, test: null, testing: false, error: null };
         this.refresh();
@@ -113,6 +116,8 @@ class Engine {
     netProxy() { if (!this.proxy) this.proxy = require('./pl_netproxy').start(PROXY_PORT, this.log); return this.proxy; }
     close() { if (this.proxy) { try { this.proxy.close(); } catch (e) { /* ignore */ } this.proxy = null; } }
     refresh() {
+        // the engine the car-browser-gpu tool installed (outside the quota: full Chrome with Widevine) comes first
+        this.dir = fs.existsSync(path.join(ROOT_ENGINE, 'chrome-headless-shell')) ? ROOT_ENGINE : this.own;
         try { this.s.version = fs.readFileSync(path.join(this.dir, 'VERSION'), 'utf8').trim(); this.s.installed = fs.existsSync(path.join(this.dir, 'chrome-headless-shell')); } catch (e) { this.s.installed = false; this.s.version = null; }
     }
     state() { return Object.assign({ pool: pool() }, this.s); }
@@ -134,7 +139,8 @@ class Engine {
     }
 
     install(req, done) {
-        const tmp = this.dir + '.new';
+        if (req.headers['x-engine-manifest']) return this.installRoot(req, done);
+        const tmp = this.own + '.new';
         try { rmrf(tmp); mkdirp(tmp); } catch (e) { return done(e); }
         this.s.installing = true; this.s.error = null; this.s.bytes = 0;
         const t0 = Date.now();
@@ -155,10 +161,10 @@ class Engine {
             if (failed) return;
             try {
                 if (!fs.existsSync(path.join(tmp, 'chrome-headless-shell'))) throw new Error('no chrome-headless-shell in the archive');
-                rmrf(this.dir + '.old');
-                if (fs.existsSync(this.dir)) fs.renameSync(this.dir, this.dir + '.old');
-                fs.renameSync(tmp, this.dir);
-                rmrf(this.dir + '.old');
+                rmrf(this.own + '.old');
+                if (fs.existsSync(this.own)) fs.renameSync(this.own, this.own + '.old');
+                fs.renameSync(tmp, this.own);
+                rmrf(this.own + '.old');
             } catch (e) { return fail(e); }
             this.s.installing = false; this.refresh();
             const info = { ms: Date.now() - t0, gzBytes: this.s.bytes, files: un.files, bytes: un.bytes, version: this.s.version };
@@ -167,6 +173,40 @@ class Engine {
             setTimeout(() => this.test('installed'), 2000);
         });
         req.pipe(gz).pipe(un);
+    }
+
+    /** a signed engine (x-engine-manifest, x-engine-sig) to the tool's root installer, over its local socket: it
+     *  checks the signature and the archive's sha256 and unpacks it outside the app's quota. Then the old engine in
+     *  the data folder is removed (it is what filled the quota). */
+    installRoot(req, done) {
+        if (!fs.existsSync(ENGINE_SOCK)) return done(new Error('the car-browser-gpu tool (1.1.0 or later) is not installed: install it from the Store'));
+        this.s.installing = true; this.s.error = null; this.s.bytes = 0;
+        const t0 = Date.now();
+        let answer = '', finished = false;
+        const end = (e, info) => {
+            if (finished) return; finished = true;
+            this.s.installing = false;
+            if (e) { this.s.error = 'install: ' + e.message; this.log.warn('engine ' + this.s.error); try { req.destroy(); } catch (x) { /* ignore */ } return done(e); }
+            this.refresh();
+            if (this.dir !== this.own) { try { rmrf(this.own); rmrf(this.own + '.new'); rmrf(this.own + '.old'); } catch (x) { /* ignore */ } }
+            this.log.info('engine installed by the tool: ' + JSON.stringify(info));
+            done(null, info);
+            setTimeout(() => this.test('installed'), 2000);
+        };
+        const sock = require('net').connect(ENGINE_SOCK);
+        sock.on('error', (e) => end(e));
+        sock.on('data', (d) => { answer += d.toString('utf8'); });
+        sock.on('end', () => {
+            let r = null;
+            try { r = JSON.parse(answer.trim().split('\n').pop()); } catch (e) { return end(new Error('no answer from the installer')); }
+            if (!r.ok) return end(new Error(r.error || 'refused'));
+            end(null, { ms: Date.now() - t0, gzBytes: this.s.bytes, version: r.version, dir: r.dir });
+        });
+        sock.write(JSON.stringify({ manifest: String(req.headers['x-engine-manifest']), sig: String(req.headers['x-engine-sig'] || '') }) + '\n');
+        req.on('data', (d) => { this.s.bytes += d.length; });
+        req.on('aborted', () => end(new Error('upload aborted')));
+        req.pipe(sock, { end: false });
+        req.on('end', () => sock.end());
     }
 
     /** one page to a picture, with a hard kill; samples the pool while it runs */

@@ -1,22 +1,54 @@
 {
   "id": "car-browser-gpu",
   "kind": "tool",
-  "version": "1.0.1",
-  "title": "GPU video decoding for apps",
-  "description": "Lets apps use the head unit's GPU render node (hardware video decoding, as CarPlay uses): Car Browser plays video with it. The display device stays the system's",
+  "version": "1.1.0",
+  "title": "GPU video decoding and engine for Car Browser",
+  "description": "Lets apps use the head unit's GPU render node (hardware video decoding, as CarPlay uses), and installs Car Browser's signed web engine (full Chrome) outside the app's disk quota. The display device stays the system's",
   "optional": true,
   "uninstallable": true,
-  "mguHmi": ["ID7"],
-  "requires": { "mgu-deploy": "0.6.1" },
+  "mguHmi": [
+    "ID7"
+  ],
+  "requires": {
+    "mgu-deploy": "0.6.1"
+  },
   "files": [
-    { "path": "car-browser-gpu.sh", "mode": "0755" }
+    {
+      "path": "car-browser-gpu.sh",
+      "mode": "0755"
+    },
+    {
+      "path": "engine-service.js",
+      "mode": "0644"
+    },
+    {
+      "path": "ota_key.pem",
+      "mode": "0644"
+    }
   ],
   "units": [
-    { "name": "car-browser-gpu.service" }
+    {
+      "name": "car-browser-gpu.service"
+    },
+    {
+      "name": "car-browser-engine.service"
+    }
   ],
   "enable": [
-    { "unit": "car-browser-gpu.service", "target": "oapcontroller.service" }
+    {
+      "unit": "car-browser-gpu.service",
+      "target": "oapcontroller.service"
+    },
+    {
+      "unit": "car-browser-engine.service",
+      "target": "oapcontroller.service"
+    }
   ],
-  "restart": ["car-browser-gpu.service"],
-  "postInstall": ["car-browser-gpu.sh"]
+  "restart": [
+    "car-browser-gpu.service",
+    "car-browser-engine.service"
+  ],
+  "postInstall": [
+    "car-browser-gpu.sh"
+  ]
 }

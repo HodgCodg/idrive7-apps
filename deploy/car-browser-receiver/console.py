@@ -7,6 +7,7 @@
 Status of the car and the server services, code updates (push / roll back / auto-push), the speed rule, the self-tests,
 YouTube on the car (play, stop, sync offset), a web page as the car gets it, the car's reports and the services' logs.
 """
+import base64
 import glob, http.client, http.server, importlib.util, json, os, re, subprocess, sys, threading, time, urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -45,6 +46,8 @@ def engine_push(force=False):
         return 'not sent: the car is installing already (%.0f MB in)' % (st.get('bytes', 0) / 1e6)
     if st.get('installed') and st.get('version') == want and not force:
         return 'not sent: the car has engine %s already (use reinstall to force)' % want
+    if want and want.endswith('-full'):
+        return engine_push_signed(h, eng, want)
     p = subprocess.Popen(['tar', '-C', os.path.dirname(eng), '-czf', '-', os.path.basename(eng)], stdout=subprocess.PIPE)
     sent = [0]
 
@@ -61,6 +64,38 @@ def engine_push(force=False):
     body = c.getresponse().read().decode('utf-8', 'replace')
     p.wait(timeout=60)
     return 'sent %.1f MB in %.0f s: %s' % (sent[0] / 1e6, time.time() - t0, body[:800])
+
+
+def engine_push_signed(h, eng, want):
+    """full Chrome (build-engine-full.sh, VERSION <v>-full) is bigger than the app's disk quota: it goes, signed with
+    the OTA key, to the car-browser-gpu tool's root installer (the app forwards it over a local socket)"""
+    import hashlib
+    tgz = os.path.join(os.path.dirname(eng), 'engine-full.tar.gz')
+    stamp = os.path.join(eng, 'VERSION')
+    if not os.path.exists(tgz) or os.path.getmtime(tgz) < os.path.getmtime(stamp):
+        subprocess.run(['tar', '-C', os.path.dirname(eng), '-czf', tgz + '.part', os.path.basename(eng)], check=True)
+        os.replace(tgz + '.part', tgz)
+    sha = hashlib.sha256()
+    with open(tgz, 'rb') as f:
+        for b in iter(lambda: f.read(1 << 20), b''):
+            sha.update(b)
+    size = os.path.getsize(tgz)
+    manifest = json.dumps({'app': 'car_browser-engine', 'version': want, 'sha256': sha.hexdigest(), 'size': size}, sort_keys=True)
+    key = os.path.expanduser('~/.car-browser-ota/ota-private.pem')
+    sig = base64.b64encode(subprocess.run(['openssl', 'dgst', '-sha256', '-sign', key], input=manifest.encode(), capture_output=True, check=True).stdout).decode()
+    t0 = time.time()
+    c = http.client.HTTPConnection(h, 8774, timeout=1800)
+    c.putrequest('PUT', '/web/engine')
+    c.putheader('Content-Type', 'application/gzip')
+    c.putheader('Content-Length', str(size))
+    c.putheader('X-Engine-Manifest', manifest)
+    c.putheader('X-Engine-Sig', sig)
+    c.endheaders()
+    with open(tgz, 'rb') as f:
+        for b in iter(lambda: f.read(256 * 1024), b''):
+            c.send(b)
+    body = c.getresponse().read().decode('utf-8', 'replace')
+    return 'sent %.1f MB (signed, to the root installer) in %.0f s: %s' % (size / 1e6, time.time() - t0, body[:800])
 
 
 def job(name, fn):
