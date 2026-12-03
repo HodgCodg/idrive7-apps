@@ -11,7 +11,7 @@ class Bridge {
     connected() { return Date.now() - this.seen < 40000; }
     ask(kind, params, timeoutMs) {
         const id = ++this.n;
-        const req = Object.assign({ id, kind }, params || {});
+        const req = Object.assign({}, params || {}, { id, kind });   // the request number wins: a parameter named id must not replace it
         return new Promise((resolve, reject) => {
             const t = setTimeout(() => { this.waiting.delete(id); this.q = this.q.filter((r) => r.id !== id); reject(new Error(this.connected() ? 'the server did not answer in time' : 'the server is not connected')); }, timeoutMs || 30000);
             this.waiting.set(id, (v) => { clearTimeout(t); resolve(v); });

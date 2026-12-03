@@ -69,14 +69,24 @@ def yt_play(host, vid, offset):
                 raise RuntimeError('audio download: ' + r.stderr[-300:])
         q = urllib.parse.urlencode({'title': info.get('title', vid), 'offset': offset or 0})
         ytsend.put(host, '/tube/audio?' + q, ap, 'audio/mp4')
-        p = subprocess.Popen([ytsend.YTDLP, '--js-runtimes', 'node', '--no-warnings', '-q', '-f', v['format_id'], '-o', '-', url], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        errf = open(os.path.join(d, 'ytdlp.err'), 'w+')
+        p = subprocess.Popen([ytsend.YTDLP, '--js-runtimes', 'node', '--no-warnings', '-q', '-f', v['format_id'], '-o', '-', url], stdout=subprocess.PIPE, stderr=errf)
         c = http.client.HTTPConnection(host, PORT, timeout=600)
-        chunks = iter(lambda: p.stdout.read(256 * 1024), b'')
+        got = [0]
+
+        def chunks():
+            while True:
+                b = p.stdout.read(256 * 1024)
+                if not b:
+                    return
+                got[0] += len(b)
+                yield b
         t0 = time.time()
-        c.request('PUT', '/tube/video', body=chunks, headers={'Content-Type': 'video/mp4'}, encode_chunked=True)
+        c.request('PUT', '/tube/video', body=chunks(), headers={'Content-Type': 'video/mp4'}, encode_chunked=True)
         body = c.getresponse().read().decode()
         p.wait(timeout=30)
-        log('yt_play %s: video forwarded in %.0f s: %s' % (vid, time.time() - t0, body[:120]))
+        errf.seek(0); err = errf.read()[-400:].strip()
+        log('yt_play %s: %d bytes from yt-dlp (exit %s), forwarded in %.0f s: %s%s' % (vid, got[0], p.returncode, time.time() - t0, body[:160], (' | yt-dlp: ' + err) if err else ''))
     except BaseException as e:   # SystemExit included
         log('yt_play %s failed: %s' % (vid, e))
 
@@ -184,7 +194,7 @@ def answer(host, req):
         if kind == 'yt_search':
             out = yt_search(req.get('q'))
         elif kind == 'yt_play':
-            threading.Thread(target=yt_play, args=(host, req['id'], req.get('offset')), daemon=True).start()
+            threading.Thread(target=yt_play, args=(host, req.get('vid') or req['id'], req.get('offset')), daemon=True).start()
             out = {'ok': True}
         elif kind == 'web_get':
             out = web_get(req.get('url'), req.get('q'))

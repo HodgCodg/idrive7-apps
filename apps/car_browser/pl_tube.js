@@ -38,10 +38,17 @@ class Tube {
     receive(req, file, count) {
         return new Promise((resolve, reject) => {
             const out = fs.createWriteStream(file);
-            req.on('data', (d) => { this.s[count] += d.length; });
+            let n = 0;
+            req.on('data', (d) => { n += d.length; this.s[count] += d.length; });
+            req.on('aborted', () => this.note(count + ': upload aborted after ' + n + ' bytes'));
             req.pipe(out);
-            out.on('finish', () => resolve(this.s[count]));
-            out.on('error', reject); req.on('error', reject);
+            out.on('finish', () => {
+                let size = -1; try { size = fs.statSync(file).size; } catch (e) { /* gone */ }
+                this.note(count + ': ' + n + ' bytes arrived, file ' + size + ' bytes' + (req.headers['transfer-encoding'] ? ' (' + req.headers['transfer-encoding'] + ')' : ''));
+                resolve(size >= 0 ? size : n);
+            });
+            out.on('error', (e) => { this.note(count + ': write failed: ' + e.message); reject(e); });
+            req.on('error', (e) => { this.note(count + ': request error: ' + e.message); reject(e); });
         });
     }
 
@@ -69,13 +76,13 @@ class Tube {
             const f = path.join(DIR, 'video.mp4');
             this.note('receiving video');
             const t = setInterval(() => this.maybeStart(), 300);
-            this.receive(req, f, 'videoBytes').then(() => {
+            this.receive(req, f, 'videoBytes').then((size) => {
                 clearInterval(t);
                 fs.writeFileSync(f + '.done', '');
                 this.s.videoDone = true;
                 this.note('video received (' + (this.s.videoBytes / 1048576).toFixed(1) + ' MB)');
                 this.maybeStart();
-                send(200, { ok: true, bytes: this.s.videoBytes });
+                send(200, { ok: true, bytes: size, counted: this.s.videoBytes });
             }).catch((e) => { clearInterval(t); send(500, { error: String(e) }); });
             return;
         }
