@@ -618,7 +618,9 @@ function build() {
     App.waiting = null;
     setStatus('building');
     let outText = '';
-    const p = App.building = spawn('python3', [path.join(ROOT, 'kit', 'tools', 'build.py'), id], { cwd: ROOT });
+    // no BMW SDK on this computer: the offline preview build (all the emulator needs)
+    const noSdk = !fs.existsSync(path.join(ROOT, 'oap-sdk', 'index.js'));
+    const p = App.building = spawn('python3', [path.join(ROOT, 'kit', 'tools', 'build.py'), id].concat(noSdk ? ['--preview-only'] : []), { cwd: ROOT });
     p.stdout.on('data', (d) => { outText += d; });
     p.stderr.on('data', (d) => { outText += d; });
     p.on('error', (e) => { outText += String(e); });
@@ -674,7 +676,10 @@ function start(id) {
         const env = Object.assign({}, process.env, { MGU_RENDERD_SOCKET: SOCK, MGU_EMU_CLOSED: App.closed && !App.openNext ? '1' : '' });
         App.openNext = false;
         delete env.MGU_RENDERD_FILE;
-        const ch = App.child = fork(path.join(__dirname, 'hu-stub.js'), [path.join(ROOT, 'dist', id), data], { cwd: data, env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
+        // MGU_EMU_APP_EXEC: a program that runs the app process in node's place (e.g. inside a container like the car)
+        const fo = { cwd: data, env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] };
+        if (process.env.MGU_EMU_APP_EXEC) fo.execPath = path.resolve(ROOT, process.env.MGU_EMU_APP_EXEC);
+        const ch = App.child = fork(path.join(__dirname, 'hu-stub.js'), [path.join(ROOT, 'dist', id), data], fo);
         App.childId = id; App.loading = true;
         const loaded = () => { if (App.child !== ch && App.child) return; App.loading = false; unlockBuild(); if (App.again) { App.again = false; build(); } };
         const lines = (l) => (d) => { if (App.child === ch) String(d).split('\n').filter((x) => x.trim()).forEach((x) => appLog(l, x)); };

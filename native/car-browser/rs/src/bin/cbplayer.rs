@@ -118,6 +118,7 @@ impl Clock {
 }
 
 fn play(input: &str, frame_file: &str, start_ms: f64) -> Result<String, String> {
+    cbnative::no_huge_pages();
     let t0 = Instant::now();
     let rx = commands();
     let mut clock = Clock { go: None, paused_at: None, stop: false };

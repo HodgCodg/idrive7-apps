@@ -65,6 +65,10 @@ function create(api) {
                 if (u.pathname.indexOf('/tube/') === 0) return tube.handle(q, r, u);
                 if (u.pathname === '/req' || u.pathname === '/resp') return bridge.handle(q, r, u);
                 if (u.pathname.indexOf('/web/') === 0) return engine.handle(q, r, u);
+                if (u.pathname === '/dev/web') {   // open the Web tab on a page (the console's "Open on car")
+                    app.webOpen(String(u.query.url || ''), true); app.tab(1);
+                    r.writeHead(200, { 'Content-Type': 'application/json' }); return r.end(JSON.stringify({ ok: true }));
+                }
                 if (u.pathname === '/dev/state') {   // read only: what the screen holds, and the log
                     const st = { page: app.page, edit: app.edit, draws, drawErr, parked: api.parked(), bridge: { connected: bridge.connected(), queued: bridge.q.length, waiting: bridge.waiting.size },
                         yt: { busy: app.yt.busy, error: app.yt.error, starting: app.yt.starting, q: app.yt.q, results: app.yt.results.length, top: app.yt.top },
@@ -155,10 +159,12 @@ function create(api) {
             'M=/sys/fs/cgroup/memory$(grep -o "memory:.*" /proc/self/cgroup | cut -d: -f2); echo "== pool $M"; for f in memory.memsw.usage_in_bytes memory.memsw.max_usage_in_bytes memory.failcnt memory.memsw.failcnt; do echo "$f $(cat $M/$f 2>&1)"; done; echo "-- oom_control"; cat $M/memory.oom_control; echo "-- stat"; grep -E "^(total_)?(cache|rss|shmem|swap|mapped_file|inactive_file|active_file) " $M/memory.stat',
             'M=/sys/fs/cgroup/memory$(grep -o "memory:.*" /proc/self/cgroup | cut -d: -f2); echo "== pool members"; for p in $(cat $M/cgroup.procs); do echo "$p $(cat /proc/$p/comm 2>/dev/null) $(grep -E "VmRSS|VmSwap" /proc/$p/status 2>/dev/null | tr -s " \\t" " " | tr "\\n" " ") $(tr "\\0" " " < /proc/$p/cmdline 2>/dev/null | cut -c1-120)"; done',
             'M=/sys/fs/cgroup/memory$(grep -o "memory:.*" /proc/self/cgroup | cut -d: -f2); echo "== tmpfs charge"; b=$(cat $M/memory.memsw.usage_in_bytes); dd if=/dev/zero of=/tmp/cb-charge bs=1048576 count=50 2>&1 | tail -1; a=$(cat $M/memory.memsw.usage_in_bytes); rm -f /tmp/cb-charge; echo "memsw before $b after $a delta_MB $(( (a-b)/1048576 ))"',
+            'echo "== thp"; cat /sys/kernel/mm/transparent_hugepage/enabled /sys/kernel/mm/transparent_hugepage/defrag 2>&1; grep -E "AnonHugePages|Rss|Swap" /proc/self/smaps_rollup /proc/$PPID/smaps_rollup 2>&1 | head -12',
+            'echo "== audio (can the app reach the sound device itself?)"; id; ls -la /dev/snd 2>&1; cat /proc/asound/cards /proc/asound/pcm 2>&1 | head -40; for f in /dev/snd/pcmC*p; do [ -w "$f" ] && echo "writable $f" || echo "not writable $f"; done; ls -la /etc/asound.conf /etc/alsa /usr/share/alsa 2>&1 | head -20; head -150 /etc/asound.conf 2>&1; ls /usr/lib/alsa-lib 2>&1 | head -30; which aplay amixer pactl pulseaudio 2>&1; ls -la /run/pulse /var/run/pulse /tmp/pulse* /run/user 2>&1 | head; env | grep -i -E "pulse|alsa|audio"',
             'echo "== tools"; for t in tar gunzip gzip unzip xz zstd busybox patchelf; do echo "$t: $(command -v $t)"; done; busybox 2>&1 | head -2; tar --help 2>&1 | head -3',
             'echo "== cpu bench"; cat /proc/loadavg; s=$(date +%s%N); i=0; while [ $i -lt 200000 ]; do i=$((i+1)); done; e=$(date +%s%N); echo "sh loop 200k: $(( (e-s)/1000000 )) ms"; s=$(date +%s%N); dd if=/dev/zero bs=1048576 count=200 2>/dev/null | gzip -1 > /dev/null; e=$(date +%s%N); echo "gzip -1 200MB zeros: $(( (e-s)/1000000 )) ms"',
         ].join('; ');
-        require('child_process').execFile('/bin/sh', ['-c', sh], { timeout: 60000, maxBuffer: 4 << 20 }, (err, out, errout) => {
+        require('child_process').execFile('/bin/sh', ['-c', sh], { timeout: 60000, maxBuffer: 4 << 20 }, async (err, out, errout) => {
             // the same Node 8 work on the car and on the server compares CPUs (busybox sh vs dash would not)
             const bench = {};
             try {
@@ -167,6 +173,17 @@ function create(api) {
                 t = Date.now(); let x = 0; for (let i = 0; i < 2e7; i++) x = (x + i * 7) % 1000003; bench.jsloop_20M_ms = Date.now() - t; bench.x = x;
                 t = Date.now(); const o = []; for (let i = 0; i < 3e5; i++) o.push({ i, s: 'k' + i }); JSON.parse(JSON.stringify(o)); bench.json_300k_ms = Date.now() - t;
             } catch (e) { bench.error = String(e); }
+            // the media player's own method names (pause / seek for a Store release that declares them); listed, not called
+            const listMp = async () => {
+                try {
+                    const p = await ctx.signals.proxy('de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer', 'OapGenericMedia');
+                    const names = new Set();
+                    for (let o = p; o && o !== Object.prototype; o = Object.getPrototypeOf(o)) Object.getOwnPropertyNames(o).forEach((n) => names.add(n));
+                    const inner = ['_methods', 'methods', 'interface', '_interface', 'spec', '_spec'].map((k) => p[k]).filter(Boolean).map((v) => { try { return JSON.stringify(v).slice(0, 4000); } catch (e) { return String(v); } });
+                    return { names: Array.from(names).slice(0, 300), inner };
+                } catch (e) { return { error: String(e) }; }
+            };
+            bench.mediaPlayer = await listMp();
             const rep = { kind: 'car-browser-probe', version, bench, when: new Date().toISOString(), payload: api.payloadInfo(), err: err ? String(err) : null, out: String(out), stderr: String(errout).slice(0, 4000) };
             try { home.save('probe-' + rep.when.replace(/[:.]/g, '-') + '.json', rep); log.info('probe saved (' + rep.out.length + ' bytes)'); } catch (e) { log.warn('probe save: ' + e); }
         });

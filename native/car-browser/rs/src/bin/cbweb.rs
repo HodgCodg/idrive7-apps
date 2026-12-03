@@ -7,12 +7,15 @@
 //! The page is W x H pixels on screen, laid out at W/zoom x H/zoom CSS pixels (zoom 1.25: text a quarter larger).
 //! Commands on stdin, one per line (x, y, dy in screen pixels of the page area):
 //!   go <url or words>   tap <x> <y>   scroll <dy>   text <utf-8>   key <Enter|Backspace|Tab|Escape|ArrowUp|...>
-//!   back   forward   reload   stopload   stop
+//!   back   forward   reload   stopload   ua <browser ID>   script <JavaScript for every page>   eval <JavaScript>   stop
 //! Prints: ready, url <u>, title <t>, loading 0|1, edit 0|1 (a text field has the focus after a tap), mem <KB>,
 //! err <m>, and one JSON line of statistics when it ends.
 
 use base64::Engine as _;
 use cbnative::mgvf::{self, FrameFile};
+use cbnative::netproxy;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, Read, Write};
@@ -31,6 +34,7 @@ enum Pending {
     Create,
     Attach,
     Edit,
+    Eval,
     Ignore,
 }
 
@@ -169,14 +173,28 @@ fn main() {
     let (w, h): (usize, usize) = (a[2].parse::<usize>().unwrap_or(1600) & !1, a[3].parse::<usize>().unwrap_or(420) & !1);
     let zoom: f64 = a[4].parse().unwrap_or(1.0);
     let start_url = url_of(&a[5]);
+    cbnative::no_huge_pages();
+    // Chrome's way out: our own proxy thread, with its own name lookups (the head unit's fail for apps)
+    let net = Arc::new(netproxy::Stats::default());
+    let proxy_port = match netproxy::start(net.clone()) {
+        Ok(p) => p,
+        Err(e) => {
+            say(&format!("{{\"ok\":false,\"err\":{:?}}}", format!("proxy: {}", e)));
+            std::process::exit(1);
+        }
+    };
     let t0 = Instant::now();
 
     // Chrome, with the control pipe on its fds 3 and 4
     let (to_chrome, from_chrome) = pipes();
     let (cr, cw) = (to_chrome[0], from_chrome[1]);
-    let mut cmd = std::process::Command::new(&a[7]);
+    // CB_EXEC_WRAP (the car emulator only): run Chrome through it, e.g. an emulated CPU
+    let wrap: Vec<String> = std::env::var("CB_EXEC_WRAP").unwrap_or_default().split_whitespace().map(String::from).collect();
+    let mut cmd = if wrap.is_empty() { std::process::Command::new(&a[7]) } else { let mut c = std::process::Command::new(&wrap[0]); c.args(&wrap[1..]).arg(&a[7]); c };
     // the zoom as Chrome's own device scale: the screencast then comes at full W x H, sharp (an emulated scale does not)
-    cmd.args(&a[8..])
+    cmd.args(a[8..].iter().filter(|x| !x.starts_with("--proxy-server") && !x.starts_with("--proxy-bypass-list")))
+        .arg(format!("--proxy-server=http://127.0.0.1:{}", proxy_port))
+        .arg("--proxy-bypass-list=<-loopback>")
         .arg("--remote-debugging-pipe")
         .arg(format!("--force-device-scale-factor={}", zoom))
         .arg(format!("--window-size={},{}", (w as f64 / zoom).round() as i64, (h as f64 / zoom).round() as i64))
@@ -246,7 +264,9 @@ fn main() {
             let _ = tx.send(Ev::Cmd("stop".into()));
         });
     }
+    let replay = tx.clone(); // commands that came before the page was ready, run once it is
     drop(tx);
+    let mut early: Vec<String> = Vec::new();
 
     let mut cdp = Cdp { out: unsafe { std::fs::File::from_raw_fd(to_chrome[1]) }, id: 0, pending: HashMap::new(), session: None };
     let mut out = match mgvf::map(&a[1], w, h, 0, 1) {
@@ -266,7 +286,8 @@ fn main() {
     let mut held_ack: Option<i64> = None; // the next picture is asked for when MIN_FRAME has passed
     let mut last_frame = Instant::now() - MIN_FRAME;
     let mut edit_at: Option<Instant> = None;
-    let mut mem_at = Instant::now() + Duration::from_secs(2);
+    let mut mem_at = Instant::now() + Duration::from_secs(1);
+    let mut mem_n = 0u64;
     let (mut frames, mut bad, mut decode_us, mut peak_kb) = (0u64, 0u64, 0u128, 0u64);
     let mut first_frame_ms: Option<u128> = None;
     let mut stopping: Option<Instant> = None;
@@ -311,10 +332,14 @@ fn main() {
             }
         }
         if now >= mem_at {
-            mem_at = now + Duration::from_secs(5);
+            // sampled every second for the peak, told every 5 s
+            mem_at = now + Duration::from_secs(1);
             let kb = rss_kb(pid);
             peak_kb = peak_kb.max(kb);
-            say(&format!("mem {}", kb));
+            mem_n += 1;
+            if mem_n % 5 == 0 {
+                say(&format!("mem {}", kb));
+            }
         }
         let Some(ev) = ev else { continue };
         match ev {
@@ -325,6 +350,10 @@ fn main() {
                 break;
             }
             Ev::Cmd(l) => {
+                if cdp.session.is_none() && l != "stop" {
+                    early.push(l);
+                    continue;
+                }
                 let (c, rest) = l.split_once(' ').unwrap_or((l.as_str(), ""));
                 let nums: Vec<f64> = rest.split_whitespace().filter_map(|v| v.parse().ok()).collect();
                 match c {
@@ -352,6 +381,12 @@ fn main() {
                     "back" => cdp.send(true, "Runtime.evaluate", json!({ "expression": "history.back()" }), Pending::Ignore),
                     "forward" => cdp.send(true, "Runtime.evaluate", json!({ "expression": "history.forward()" }), Pending::Ignore),
                     "reload" => cdp.send(true, "Page.reload", json!({}), Pending::Ignore),
+                    // another browser ID for this page from now on (YouTube's TV interface wants a TV's); empty = Chrome's own
+                    "ua" => cdp.send(true, "Emulation.setUserAgentOverride", json!({ "userAgent": rest }), Pending::Ignore),
+                    // a diagnostic: the value of a JavaScript expression in the page, printed as `eval <json>`
+                    "eval" => cdp.send(true, "Runtime.evaluate", json!({ "expression": rest, "returnByValue": true, "awaitPromise": true }), Pending::Eval),
+                    // JavaScript run in every page before its own (e.g. which codecs a site may pick)
+                    "script" => cdp.send(true, "Page.addScriptToEvaluateOnNewDocument", json!({ "source": rest }), Pending::Ignore),
                     "stopload" => cdp.send(true, "Page.stopLoading", json!({}), Pending::Ignore),
                     "stop" => {
                         if stopping.is_none() {
@@ -366,7 +401,7 @@ fn main() {
                 if let Some(id) = m.get("id").and_then(|v| v.as_u64()) {
                     let p = cdp.pending.remove(&id).unwrap_or(Pending::Ignore);
                     if let Some(e) = m.get("error") {
-                        if !matches!(p, Pending::Ignore | Pending::Edit) {
+                        if !matches!(p, Pending::Ignore | Pending::Edit | Pending::Eval) {
                             err = format!("chrome: {}", e);
                             say(&format!("err {}", err));
                         }
@@ -382,9 +417,20 @@ fn main() {
                             cdp.session = r["sessionId"].as_str().map(|s| s.to_string());
                             cdp.send(true, "Page.enable", json!({}), Pending::Ignore);
                             cdp.send(true, "Page.startScreencast", json!({ "format": "jpeg", "quality": 70, "maxWidth": w, "maxHeight": h, "everyNthFrame": 1 }), Pending::Ignore);
+                            // a browser ID asked for already applies to the first page; the rest runs after it
+                            for l in early.iter().filter(|l| l.starts_with("ua ")) {
+                                cdp.send(true, "Emulation.setUserAgentOverride", json!({ "userAgent": &l[3..] }), Pending::Ignore);
+                            }
+                            for l in early.iter().filter(|l| l.starts_with("script ")) {
+                                cdp.send(true, "Page.addScriptToEvaluateOnNewDocument", json!({ "source": &l[7..] }), Pending::Ignore);
+                            }
                             cdp.send(true, "Page.navigate", json!({ "url": start_url }), Pending::Ignore);
+                            for l in early.drain(..).filter(|l| !l.starts_with("ua ") && !l.starts_with("script ")) {
+                                let _ = replay.send(Ev::Cmd(l));
+                            }
                             say("ready");
                         }
+                        Pending::Eval => say(&format!("eval {}", serde_json::to_string(&r["result"]["value"]).unwrap_or_default())),
                         Pending::Edit => say(if r["result"]["value"].as_bool() == Some(true) { "edit 1" } else { "edit 0" }),
                         Pending::Ignore => {}
                     }
@@ -458,8 +504,9 @@ fn main() {
     let wall = t0.elapsed().as_secs_f64();
     let cpu = ru.ru_utime.tv_sec as f64 + ru.ru_utime.tv_usec as f64 / 1e6 + ru.ru_stime.tv_sec as f64 + ru.ru_stime.tv_usec as f64 / 1e6;
     say(&format!(
-        "{{\"ok\":{},\"err\":{:?},\"frames\":{},\"badFrames\":{},\"firstFrameMs\":{},\"decodeMsAvg\":{:.1},\"cbwebCpuCores\":{:.2},\"cbwebRssKB\":{},\"chromePeakKB\":{},\"wallS\":{:.0},\"chromeExit\":{}}}",
+        "{{\"ok\":{},\"err\":{:?},\"frames\":{},\"badFrames\":{},\"firstFrameMs\":{},\"decodeMsAvg\":{:.1},\"cbwebCpuCores\":{:.2},\"cbwebRssKB\":{},\"chromePeakKB\":{},\"wallS\":{:.0},\"chromeExit\":{},\"net\":{{\"conns\":{},\"lookups\":{},\"failedLookups\":{},\"MB\":{:.1}}}}}",
         err.is_empty(), err, frames, bad, first_frame_ms.map(|v| v as i64).unwrap_or(-1), if frames > 0 { decode_us as f64 / frames as f64 / 1000.0 } else { 0.0 },
-        cpu / wall.max(0.001), ru.ru_maxrss, peak_kb, wall, code
+        cpu / wall.max(0.001), ru.ru_maxrss, peak_kb, wall, code,
+        net.conns.load(Ordering::Relaxed), net.lookups.load(Ordering::Relaxed), net.failed.load(Ordering::Relaxed), net.bytes.load(Ordering::Relaxed) as f64 / 1048576.0
     ));
 }

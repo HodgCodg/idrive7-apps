@@ -1,8 +1,8 @@
 {
   "id": "car_browser",
   "title": "Car Browser",
-  "description": "Web browser and YouTube for the head unit. 0.2: self-test of what the head unit can do (sound routes, network, decoders) that reports to the owner",
-  "version": "0.3.2",
+  "description": "Web browser and YouTube for the head unit: Chrome running on the head unit, shown live, with YouTube's TV interface; its own video player as well. Reports to the owner over Tailscale",
+  "version": "0.4.0",
   "vendor": "custom",
   "loggingId": "OAB2",
   "iconGlyph": "WWW",

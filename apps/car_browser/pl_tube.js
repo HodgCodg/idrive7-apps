@@ -18,6 +18,8 @@
 const fs = require('fs');
 const path = require('path');
 const cp = require('child_process');
+// CB_EXEC_WRAP (the car emulator, native/car-browser/carenv): run helper programs through it, e.g. an emulated CPU. Unset on the car.
+const wrapped = (bin, args) => { const w = (process.env.CB_EXEC_WRAP || '').split(' ').filter(Boolean); return w.length ? [w[0], w.slice(1).concat([bin], args)] : [bin, args]; };
 const AR = require('./pl_audioroute');
 
 const DIR = '/tmp/cb-tube';   // only the audio lands here (BMW's player reads a file); the video never does
@@ -144,7 +146,7 @@ class Tube {
         this.api.showVideo();
         this.video.begin();
         s.phase = 'starting';
-        const p = this.proc = cp.spawn(BIN, ['play', 'fd:3', this.video.file(), String(s.startMs)], { stdio: ['pipe', 'pipe', 'pipe', 'pipe'] });
+        const p = this.proc = cp.spawn(...wrapped(BIN, ['play', 'fd:3', this.video.file(), String(s.startMs)]), { stdio: ['pipe', 'pipe', 'pipe', 'pipe'] });
         this.sink = p.stdio[3];
         this.sink.on('error', (e) => { if (e.code !== 'EPIPE') this.note('video pipe: ' + e.message); });
         p.stdin.on('error', () => { /* player gone */ });

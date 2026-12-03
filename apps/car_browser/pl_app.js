@@ -274,10 +274,11 @@ class App {
     /** the live page: an address bar, then Chrome's picture of the page */
     drawLive(cv, t) {
         const G = this.G, L = this.live.s, y = TOP + 4, h = 48;
-        cv.roundRect(16, y, 900, h, 10, '#ffffff14');
+        cv.roundRect(16, y, 740, h, 10, '#ffffff14');
         const shown = L.title && L.title !== L.url && !/^about:/.test(L.title) ? L.title + '  -  ' + L.url.replace(/^https?:\/\//, '') : L.url;
-        cv.text(clip(cv, (L.loading ? 'Loading...  ' : '') + (shown || 'Starting the browser...'), 870, 20, 'label'), 30, y + 31, 20, t.text, { font: 'label' });
-        cv.target(16, y, 900, h, () => { this.text.web = L.url || ''; this.edit = 'web'; this.kick(); }, 'lurl');
+        cv.text(clip(cv, (L.loading ? 'Loading...  ' : '') + (shown || 'Starting the browser...'), 710, 20, 'label'), 30, y + 31, 20, t.text, { font: 'label' });
+        cv.target(16, y, 740, h, () => { this.text.web = L.url || ''; this.edit = 'web'; this.kick(); }, 'lurl');
+        G.button(cv, t, 768, y, 150, h, 'YouTube', () => this.live.open('https://www.youtube.com/tv', W, H - PAGE_Y), { key: 'ltv', color: t.cold || t.accent });
         G.button(cv, t, 930, y, 150, h, 'Back', () => this.live.cmd('back'), { key: 'lback' });
         G.button(cv, t, 1092, y, 170, h, L.loading ? 'Stop' : 'Reload', () => this.live.cmd(L.loading ? 'stopload' : 'reload'), { key: 'lreload' });
         G.button(cv, t, 1274, y, 150, h, 'Exit', () => { this.live.close('closed by you'); this.kick(); }, { key: 'lexit' });
