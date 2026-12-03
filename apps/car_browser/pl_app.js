@@ -43,16 +43,18 @@ class App {
             const r = await this.bridge.ask('yt_search', { q }, 40000);
             if (r.error) throw new Error(r.error);
             this.yt.results = r.results || []; this.yt.top = 0;
-        } catch (e) { this.yt.error = e.message; }
+            this.api.log.info('yt search "' + q + '": ' + this.yt.results.length + ' results');
+        } catch (e) { this.yt.error = e.message; this.api.log.warn('yt search "' + q + '": ' + e.message); }
         this.yt.busy = false; this.kick();
     }
     async ytPlay(item) {
+        this.api.log.info('yt play tapped: ' + item.id + ' ' + item.title);
         this.yt.error = null; this.yt.starting = item.title; this.kick();
         try {
             const r = await this.bridge.ask('yt_play', { id: item.id }, 20000);
             if (r.error) throw new Error(r.error);
             this.page = 'Player';
-        } catch (e) { this.yt.error = e.message; }
+        } catch (e) { this.yt.error = e.message; this.api.log.warn('yt play: ' + e.message); }
         this.kick();
     }
     async webOpen(target, push) {

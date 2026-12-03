@@ -34,7 +34,15 @@ function quotaProbe(dataDir) {
 }
 
 function create(api) {
+    // every logger in the payload also writes to a ring the server can read (GET :8774/dev/state)
+    const RING = [], base = api.log;
+    const ringLog = {};
+    ['info', 'warn', 'error', 'debug'].forEach((k) => {
+        ringLog[k] = (m) => { RING.push(new Date().toISOString().slice(11, 23) + ' ' + k[0].toUpperCase() + ' ' + String(m).slice(0, 2000)); if (RING.length > 300) RING.shift(); try { (base[k] || base.info).call(base, m); } catch (e) { /* ignore */ } };
+    });
+    api = Object.assign({}, api, { log: ringLog });
     const { ctx, log, home, version, kit } = api;
+    let drawErr = null, draws = 0;
     const state = { running: false, step: '', report: null, version, note: '' };
     let stopped = false;
     const video = new Video(api);
@@ -52,6 +60,13 @@ function create(api) {
             try {
                 if (u.pathname.indexOf('/tube/') === 0) return tube.handle(q, r, u);
                 if (u.pathname === '/req' || u.pathname === '/resp') return bridge.handle(q, r, u);
+                if (u.pathname === '/dev/state') {   // read only: what the screen holds, and the log
+                    const st = { page: app.page, edit: app.edit, draws, drawErr, parked: api.parked(), bridge: { connected: bridge.connected(), queued: bridge.q.length, waiting: bridge.waiting.size },
+                        yt: { busy: app.yt.busy, error: app.yt.error, starting: app.yt.starting, q: app.yt.q, results: app.yt.results.length, top: app.yt.top },
+                        web: { title: app.web.doc && app.web.doc.title, items: app.web.doc && app.web.doc.items.length, error: app.web.error },
+                        tube: tube.state(), log: RING.slice(-(Number(u.query.n) || 200)) };
+                    r.writeHead(200, { 'Content-Type': 'application/json' }); return r.end(JSON.stringify(st));
+                }
                 if (u.pathname === '/dev/speed-rule') {   // ?off_hours=N (1-12) off for N hours; ?off_hours=0 off until ?on=1; no arguments: read only
                     if (u.query.on) { video.offUntil = 0; video.offForever = false; }
                     else if (u.query.off_hours !== undefined) {
@@ -117,10 +132,35 @@ function create(api) {
     // the drawn page has these jobs now: leave the HMI bar's test buttons out where the kit runs the screen
     try { ctx.hideButton('BTN_RUN'); ctx.hideButton('BTN_SOUND'); } catch (e) { /* older kit */ }
 
+    // one probe per start (phones home): memory limits, disk room, and any web engine already on the head unit
+    setTimeout(() => {
+        const sh = [
+            'echo "== cgroup"; cat /proc/self/cgroup',
+            'for c in $(grep -o "memory:.*" /proc/self/cgroup | cut -d: -f2); do d=/sys/fs/cgroup/memory$c; echo "$d"; for f in memory.limit_in_bytes memory.usage_in_bytes memory.max_usage_in_bytes memory.memsw.limit_in_bytes memory.soft_limit_in_bytes; do echo "$f $(cat $d/$f 2>&1)"; done; p=$(dirname $d); echo "parent $p"; for f in memory.limit_in_bytes memory.usage_in_bytes; do echo "$f $(cat $p/$f 2>&1)"; done; done',
+            'echo "== v2"; cat /sys/fs/cgroup/memory.max 2>&1 | head -2',
+            'echo "== meminfo"; head -5 /proc/meminfo; grep -i swap /proc/meminfo',
+            'echo "== df"; df -k ' + JSON.stringify(ctx.dataDir) + ' /tmp /dev/shm /var /opt 2>&1',
+            'echo "== chrmsock"; ls -la /tmp/chrmsock 2>&1; ls -la /tmp | head -60',
+            'echo "== engines"; find /usr /opt /lib /app* /oap* -xdev -maxdepth 7 \\( -iname "*.pak" -o -iname "libcef*" -o -iname "*chrom*" -o -iname "*QtWebEngine*" -o -iname "libWPE*" -o -iname "libwebkit*" -o -iname "libnss3*" -o -iname "libQt5Web*" -o -iname "*webview*" -o -iname "*browser*" \\) 2>/dev/null | head -150',
+            'echo "== procs"; ps -eo pid,user,rss,comm 2>/dev/null | sort -k3 -n -r | head -40 || ls /proc | head',
+            'echo "== qt"; ls /usr/lib/libQt5* 2>/dev/null | head -60',
+            'echo "== glibc"; ls -la /lib/libc.so.6 /lib/libc-2* 2>&1',
+        ].join('; ');
+        require('child_process').execFile('/bin/sh', ['-c', sh], { timeout: 60000, maxBuffer: 4 << 20 }, (err, out, errout) => {
+            const rep = { kind: 'car-browser-probe', version, when: new Date().toISOString(), payload: api.payloadInfo(), err: err ? String(err) : null, out: String(out), stderr: String(errout).slice(0, 4000) };
+            try { home.save('probe-' + rep.when.replace(/[:.]/g, '-') + '.json', rep); log.info('probe saved (' + rep.out.length + ' bytes)'); } catch (e) { log.warn('probe save: ' + e); }
+        });
+    }, 8000);
+
     const render = async () => {
         if (stopped) return;
         const cv = ctx.canvas(W, H) || new kit.Canvas(W, H);
-        app.draw(cv, ctx.theme());
+        try { app.draw(cv, ctx.theme()); draws++; } catch (e) {
+            const m = String((e && e.stack) || e);
+            if (m !== drawErr) log.error('draw (' + app.page + '): ' + m);
+            drawErr = m;
+            try { cv.fillRect(0, 44, W, 60, '#401010'); cv.text('Draw error: ' + String(e && e.message).slice(0, 120), 24, 84, 22, '#ffffff', {}); } catch (e2) { /* ignore */ }
+        }
         await ctx.ui.image('MAIN_GFX', cv);
     };
 
