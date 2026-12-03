@@ -18,6 +18,7 @@ const zlib = require('zlib');
 const cp = require('child_process');
 
 const MIN_ROOM_MB = 400;
+const PROXY_PORT = 8775;   // pl_netproxy: name lookups the car's system cannot do
 const PAGES = ['https://example.com/', 'https://en.wikipedia.org/wiki/BMW_5_Series_(G30)'];
 
 function rmrf(p) {
@@ -105,7 +106,10 @@ class Engine {
         this.home = path.join(api.ctx.dataDir, 'engine-home');
         this.s = { installing: false, installed: false, version: null, bytes: 0, test: null, testing: false, error: null };
         this.refresh();
+        this.proxy = null;
     }
+    netProxy() { if (!this.proxy) this.proxy = require('./pl_netproxy').start(PROXY_PORT, this.log); return this.proxy; }
+    close() { if (this.proxy) { try { this.proxy.close(); } catch (e) { /* ignore */ } this.proxy = null; } }
     refresh() {
         try { this.s.version = fs.readFileSync(path.join(this.dir, 'VERSION'), 'utf8').trim(); this.s.installed = fs.existsSync(path.join(this.dir, 'chrome-headless-shell')); } catch (e) { this.s.installed = false; this.s.version = null; }
     }
@@ -154,8 +158,9 @@ class Engine {
             try { fs.unlinkSync(shot); } catch (e) { /* none */ }
             const args = ['--no-sandbox', '--disable-gpu', '--no-zygote', '--single-process', '--disable-dev-shm-usage', '--hide-scrollbars',
                 '--window-size=1600,520', '--disable-extensions', '--disable-background-networking', '--user-data-dir=' + path.join(this.home, 'profile'),
-                '--disk-cache-size=10000000', '--timeout=20000', '--screenshot=' + shot, url];
+                '--disk-cache-size=10000000', '--timeout=20000', '--proxy-server=http://127.0.0.1:' + PROXY_PORT, '--proxy-bypass-list=<-loopback>', '--screenshot=' + shot, url];
             const env = Object.assign({}, process.env, { FONTCONFIG_FILE: path.join(this.dir, 'fonts.conf'), HOME: this.home });
+            this.netProxy();
             const t0 = Date.now();
             const before = pool();
             let peak = before.memswUsageMB || 0, err = '';
@@ -167,7 +172,7 @@ class Engine {
                 clearInterval(sample); clearTimeout(kill);
                 const after = pool();
                 let png = -1; try { png = fs.statSync(shot).size; } catch (e) { /* none */ }
-                resolve({ url, ms: Date.now() - t0, code, signal: sig || null, spawnError: spawnErr || null, png, peakDeltaMB: peak - (before.memswUsageMB || 0),
+                resolve({ url, proxy: Object.assign({}, this.proxy && this.proxy.stats), ms: Date.now() - t0, code, signal: sig || null, spawnError: spawnErr || null, png, peakDeltaMB: peak - (before.memswUsageMB || 0),
                     before, after, failcntDelta: (after.failcnt || 0) - (before.failcnt || 0), stderr: err.split('\n').filter((l) => l && !/^\s*$/.test(l)).slice(-6) });
             };
             p.on('error', (e) => fin(null, null, String(e)));

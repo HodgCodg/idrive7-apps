@@ -190,7 +190,7 @@ function create(api) {
         tab(i) { app.tab(i); return render(); },
         run,   // the server's /cb/run
         start() { return run('app start'); },
-        stop() { stopped = true; try { tube.stop('app code replaced'); } catch (e) { /* ignore */ } try { side && side.close(); } catch (e) { /* ignore */ } },
+        stop() { stopped = true; try { engine.close(); } catch (e) { /* ignore */ } try { tube.stop('app code replaced'); } catch (e) { /* ignore */ } try { side && side.close(); } catch (e) { /* ignore */ } },
     };
 }
 
