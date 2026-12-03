@@ -145,9 +145,22 @@ function create(api) {
             'echo "== procs"; ps -eo pid,user,rss,comm 2>/dev/null | sort -k3 -n -r | head -40 || ls /proc | head',
             'echo "== qt"; ls /usr/lib/libQt5* 2>/dev/null | head -60',
             'echo "== glibc"; ls -la /lib/libc.so.6 /lib/libc-2* 2>&1',
+            'M=/sys/fs/cgroup/memory$(grep -o "memory:.*" /proc/self/cgroup | cut -d: -f2); echo "== pool $M"; for f in memory.memsw.usage_in_bytes memory.memsw.max_usage_in_bytes memory.failcnt memory.memsw.failcnt; do echo "$f $(cat $M/$f 2>&1)"; done; echo "-- oom_control"; cat $M/memory.oom_control; echo "-- stat"; grep -E "^(total_)?(cache|rss|shmem|swap|mapped_file|inactive_file|active_file) " $M/memory.stat',
+            'M=/sys/fs/cgroup/memory$(grep -o "memory:.*" /proc/self/cgroup | cut -d: -f2); echo "== pool members"; for p in $(cat $M/cgroup.procs); do echo "$p $(cat /proc/$p/comm 2>/dev/null) $(grep -E "VmRSS|VmSwap" /proc/$p/status 2>/dev/null | tr -s " \\t" " " | tr "\\n" " ") $(tr "\\0" " " < /proc/$p/cmdline 2>/dev/null | cut -c1-120)"; done',
+            'M=/sys/fs/cgroup/memory$(grep -o "memory:.*" /proc/self/cgroup | cut -d: -f2); echo "== tmpfs charge"; b=$(cat $M/memory.memsw.usage_in_bytes); dd if=/dev/zero of=/tmp/cb-charge bs=1048576 count=50 2>&1 | tail -1; a=$(cat $M/memory.memsw.usage_in_bytes); rm -f /tmp/cb-charge; echo "memsw before $b after $a delta_MB $(( (a-b)/1048576 ))"',
+            'echo "== tools"; for t in tar gunzip gzip unzip xz zstd busybox patchelf; do echo "$t: $(command -v $t)"; done; busybox 2>&1 | head -2; tar --help 2>&1 | head -3',
+            'echo "== cpu bench"; cat /proc/loadavg; s=$(date +%s%N); i=0; while [ $i -lt 200000 ]; do i=$((i+1)); done; e=$(date +%s%N); echo "sh loop 200k: $(( (e-s)/1000000 )) ms"; s=$(date +%s%N); dd if=/dev/zero bs=1048576 count=200 2>/dev/null | gzip -1 > /dev/null; e=$(date +%s%N); echo "gzip -1 200MB zeros: $(( (e-s)/1000000 )) ms"',
         ].join('; ');
         require('child_process').execFile('/bin/sh', ['-c', sh], { timeout: 60000, maxBuffer: 4 << 20 }, (err, out, errout) => {
-            const rep = { kind: 'car-browser-probe', version, when: new Date().toISOString(), payload: api.payloadInfo(), err: err ? String(err) : null, out: String(out), stderr: String(errout).slice(0, 4000) };
+            // the same Node 8 work on the car and on the server compares CPUs (busybox sh vs dash would not)
+            const bench = {};
+            try {
+                const c = require('crypto'), buf = Buffer.alloc(32 << 20, 7);
+                let t = Date.now(); c.createHash('sha256').update(buf).digest(); bench.sha256_32MB_ms = Date.now() - t;
+                t = Date.now(); let x = 0; for (let i = 0; i < 2e7; i++) x = (x + i * 7) % 1000003; bench.jsloop_20M_ms = Date.now() - t; bench.x = x;
+                t = Date.now(); const o = []; for (let i = 0; i < 3e5; i++) o.push({ i, s: 'k' + i }); JSON.parse(JSON.stringify(o)); bench.json_300k_ms = Date.now() - t;
+            } catch (e) { bench.error = String(e); }
+            const rep = { kind: 'car-browser-probe', version, bench, when: new Date().toISOString(), payload: api.payloadInfo(), err: err ? String(err) : null, out: String(out), stderr: String(errout).slice(0, 4000) };
             try { home.save('probe-' + rep.when.replace(/[:.]/g, '-') + '.json', rep); log.info('probe saved (' + rep.out.length + ' bytes)'); } catch (e) { log.warn('probe save: ' + e); }
         });
     }, 8000);
