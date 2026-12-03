@@ -225,6 +225,11 @@ def main():
             c = http.client.HTTPConnection(host, PORT, timeout=40)
             c.request('GET', '/req?wait=25')
             reqs = json.loads(c.getresponse().read() or b'[]')
+            if not isinstance(reqs, list):   # older car code: no request channel yet (the receiver updates it)
+                if state != 'old':
+                    log('car %s runs code without the request channel; waiting for the update' % host); state = 'old'
+                time.sleep(15)
+                continue
             if state != 'ok':
                 log('car %s connected' % host); state = 'ok'
             for r in reqs:
