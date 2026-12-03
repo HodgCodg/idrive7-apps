@@ -5,6 +5,7 @@
  * targets: touch and the iDrive controller both work. Parked only for YouTube, Web and Player.
  */
 const W = 1600, TOP = 44, BOTTOM = 512;
+const H = 520, PAGE_Y = 100;   // the live page fills the app below its address bar: 1600 x 420
 const PAGES = ['YouTube', 'Web', 'Player', 'Tests'];
 const KEYS = ['1234567890', 'qwertyuiop', 'asdfghjkl\'', 'zxcvbnm,.-', '/:?&=_@#'];
 
@@ -28,10 +29,11 @@ class App {
         Object.assign(this, o);   // api, bridge, video, tube, G, ST, report(), runTests(), soundTest(), videoTest()
         this.page = 'YouTube';
         this.edit = null;                 // 'yt' | 'web' while the keyboard is up
-        this.text = { yt: '', web: '' };
+        this.text = { yt: '', web: '', page: '' };
         this.yt = { results: [], busy: false, error: null, top: 0, q: '' };
         this.web = { doc: null, lines: null, top: 0, busy: false, error: null, history: [] };
         this.testTop = 0;
+        if (this.live) this.live.onEdit = () => { this.edit = 'page'; this.text.page = ''; this.kick(); };   // a text field on the page was tapped
     }
     kick() { this.api.kick(); }
 
@@ -61,6 +63,7 @@ class App {
         const isUrl = /^(https?:\/\/)?[\w-]+(\.[\w-]+)+(\/\S*)?$/i.test(target) && !/\s/.test(target);
         const yt = /(?:youtube\.com\/watch\?v=|youtu\.be\/)([\w-]{11})/.exec(target);
         if (yt) return this.ytPlay({ id: yt[1], title: target });
+        if (this.live && this.live.installed()) { this.edit = null; this.live.open(target, W, H - PAGE_Y); return this.kick(); }
         this.edit = null; this.web.busy = true; this.web.error = null; this.kick();
         try {
             const r = await this.bridge.ask('web_get', isUrl ? { url: target } : { q: target }, 45000);
@@ -114,11 +117,13 @@ class App {
         const by = BOTTOM - 62;
         let bx = 24;
         bx += 12 + G.button(cv, t, bx, by, 260, 54, 'Space', () => { this.text[key] += ' '; this.kick(); }, { key: 'kspace' });
-        bx += 12 + G.button(cv, t, bx, by, 200, 54, 'Delete', () => { this.text[key] = this.text[key].slice(0, -1); this.kick(); }, { key: 'kdel' });
+        bx += 12 + G.button(cv, t, bx, by, 200, 54, 'Delete', () => { if (key === 'page' && !this.text.page) this.live.key('Backspace'); this.text[key] = this.text[key].slice(0, -1); this.kick(); }, { key: 'kdel' });
         bx += 12 + G.button(cv, t, bx, by, 200, 54, 'Clear', () => { this.text[key] = ''; this.kick(); }, { key: 'kclr' });
         if (key === 'web') bx += 12 + G.button(cv, t, bx, by, 160, 54, '.com', () => { this.text[key] += '.com'; this.kick(); }, { key: 'kcom' });
+        if (key === 'page') bx += 12 + G.button(cv, t, bx, by, 200, 54, 'Type', () => { this.live.type(this.text.page); this.edit = null; this.kick(); }, { key: 'ktype' });
         bx += 12 + G.button(cv, t, bx, by, 200, 54, 'Close', () => { this.edit = null; this.kick(); }, { key: 'kclose' });
-        G.button(cv, t, W - 24 - 300, by, 300, 54, key === 'yt' ? 'Search' : 'Go', () => (key === 'yt' ? this.ytSearch() : this.webOpen(this.text.web.trim(), true)), { key: 'kgo', color: t.cold || t.accent });
+        const go = key === 'yt' ? () => this.ytSearch() : key === 'page' ? () => { this.live.type(this.text.page); this.live.key('Enter'); this.edit = null; this.kick(); } : () => this.webOpen(this.text.web.trim(), true);
+        G.button(cv, t, W - 24 - 300, by, 300, 54, key === 'yt' ? 'Search' : key === 'page' ? 'Type + Enter' : 'Go', go, { key: 'kgo', color: t.cold || t.accent });
     }
 
     drawYouTube(cv, t) {
@@ -151,7 +156,9 @@ class App {
     }
 
     drawWeb(cv, t) {
+        if (this.live && this.live.s.on) return this.drawLive(cv, t);
         const G = this.G, y0 = TOP + 10, size = 22, lh = 30;
+        if (this.live && this.live.s.error) cv.text(clip(cv, this.live.s.error, 1500, 18, 'label'), 24, BOTTOM - 4, 18, t.warn, { font: 'label' });
         this.field(cv, t, 20, y0, 1020, 54, 'web', 'Address or search words');
         G.button(cv, t, 1056, y0, 150, 54, 'Go', () => this.webOpen(this.text.web.trim(), true), { key: 'webgo', color: t.cold || t.accent, busy: this.web.busy });
         G.button(cv, t, 1222, y0, 164, 54, 'Back', () => this.webBack(), { key: 'webback', busy: !this.web.history.length });
@@ -185,12 +192,14 @@ class App {
         const y0 = cv.chrome ? 0 : TOP, H = cv.h || 520, ah = H - y0;
         cv.fillRect(0, y0, W, ah, '#000000');
         const vh = ah, vw = Math.min(W, Math.round(vh * 16 / 9)), vx = Math.round((W - vw) / 2);
-        const shown = this.video.draw(cv, vx, y0, vw, vh, 0);
         const active = this.tube.active();
+        // the frame file holds the web page while the browser runs: not a video
+        const webOwns = !active && !!(this.live && this.live.s.on);
+        const shown = webOwns ? false : this.video.draw(cv, vx, y0, vw, vh, 0);
         const paused = tube.phase === 'paused', busy = tube.phase === 'seeking' || tube.phase === 'starting' || tube.phase === 'receiving';
         // a tap anywhere on the picture toggles the controls: registered LAST (the kit takes the first target a tap is in)
         const toggle = () => cv.target(0, y0, W, ah, () => { this.ctlUntil = this.ctlUntil > Date.now() ? 0 : Date.now() + 4000; this.kick(); }, 'video');
-        if (!active && !vs.playing) {
+        if (!active && (!vs.playing || webOwns)) {
             cv.text(tube.phase && tube.phase !== 'idle' ? tube.phase : 'Nothing playing. Pick a video on the YouTube tab.', W / 2, y0 + ah / 2, 26, t.dim, { align: 'center', font: 'label' });
             if (tube.error) cv.text(clip(cv, 'Error: ' + tube.error, W - 80, 20, 'label'), W / 2, y0 + ah / 2 + 40, 20, t.warn, { align: 'center', font: 'label' });
             return toggle();
@@ -250,7 +259,36 @@ class App {
         this.pager(cv, t, ly, n * lh, L.length, n, (v) => { this.testTop = v; }, this.testTop, 'tests');
     }
 
-    tab(i) { if (PAGES[i]) { this.page = PAGES[i]; this.edit = null; } this.kick(); }
+    tab(i) {
+        if (PAGES[i]) {
+            const was = this.page; this.page = PAGES[i]; this.edit = null;
+            if (this.live && was === 'Web' && this.page !== 'Web') this.live.leave();
+            if (this.live && this.page === 'Web') { this.live.stay(); if (!this.live.s.on && this.live.installed() && !this.tube.active()) this.live.open(this.live.s.url || '', W, H - PAGE_Y); }
+        }
+        this.kick();
+    }
+    /** a tap on none of the app's buttons: on the live page, a click there */
+    onTap(x, y) { if (this.page === 'Web' && !this.edit && this.live && this.live.s.on && y >= PAGE_Y) this.live.tap(x, y - PAGE_Y); }
+    /** a drag: the live page scrolls with the finger */
+    onScroll(dy) { return this.page === 'Web' && !this.edit && !!this.live && this.live.s.on && this.live.scroll(dy); }
+    /** the live page: an address bar, then Chrome's picture of the page */
+    drawLive(cv, t) {
+        const G = this.G, L = this.live.s, y = TOP + 4, h = 48;
+        cv.roundRect(16, y, 900, h, 10, '#ffffff14');
+        const shown = L.title && L.title !== L.url && !/^about:/.test(L.title) ? L.title + '  -  ' + L.url.replace(/^https?:\/\//, '') : L.url;
+        cv.text(clip(cv, (L.loading ? 'Loading...  ' : '') + (shown || 'Starting the browser...'), 870, 20, 'label'), 30, y + 31, 20, t.text, { font: 'label' });
+        cv.target(16, y, 900, h, () => { this.text.web = L.url || ''; this.edit = 'web'; this.kick(); }, 'lurl');
+        G.button(cv, t, 930, y, 150, h, 'Back', () => this.live.cmd('back'), { key: 'lback' });
+        G.button(cv, t, 1092, y, 170, h, L.loading ? 'Stop' : 'Reload', () => this.live.cmd(L.loading ? 'stopload' : 'reload'), { key: 'lreload' });
+        G.button(cv, t, 1274, y, 150, h, 'Exit', () => { this.live.close('closed by you'); this.kick(); }, { key: 'lexit' });
+        cv.text(L.memMB ? L.memMB + ' MB' : '', W - 20, y + 31, 16, t.dim, { align: 'right', font: 'label' });
+        cv.fillRect(0, PAGE_Y, W, H - PAGE_Y, '#ffffff');
+        if (L.starting) cv.text('Starting the browser...', W / 2, PAGE_Y + 160, 26, '#404040', { align: 'center', font: 'label' });
+        this.video.draw(cv, 0, PAGE_Y, W, H - PAGE_Y, 0);
+        cv.scroll = true;   // a drag anywhere scrolls the page (onScroll)
+        // the renderer hides an app that has not sent anything for 3 s: this pixel changes every second
+        cv.fillRect(W - 2, 2, 1, 1, (Math.floor(Date.now() / 1000) % 2) ? '#010101' : '#000000');
+    }
     nextPage() { this.tab((PAGES.indexOf(this.page) + 1) % PAGES.length); }
 }
 

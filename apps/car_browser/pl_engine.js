@@ -115,6 +115,22 @@ class Engine {
         try { this.s.version = fs.readFileSync(path.join(this.dir, 'VERSION'), 'utf8').trim(); this.s.installed = fs.existsSync(path.join(this.dir, 'chrome-headless-shell')); } catch (e) { this.s.installed = false; this.s.version = null; }
     }
     state() { return Object.assign({ pool: pool() }, this.s); }
+    /** how to run Chrome live (pl_web.js): the same switches as the test, plus a normal browser ID (Google sends
+     *  "HeadlessChrome" to a robot check) */
+    chrome() {
+        this.refresh();
+        if (!this.s.installed) return null;
+        this.netProxy();
+        const major = String(this.s.version || '158').split('.')[0];
+        return {
+            bin: path.join(this.dir, 'chrome-headless-shell'), cwd: this.dir,
+            env: Object.assign({}, process.env, { FONTCONFIG_FILE: path.join(this.dir, 'fonts.conf'), HOME: this.home }),
+            args: ['--no-sandbox', '--disable-gpu', '--no-zygote', '--single-process', '--disable-dev-shm-usage', '--hide-scrollbars',
+                '--disable-extensions', '--disable-background-networking', '--user-data-dir=' + path.join(this.home, 'profile'), '--disk-cache-size=30000000',
+                '--proxy-server=http://127.0.0.1:' + PROXY_PORT, '--proxy-bypass-list=<-loopback>',
+                '--user-agent=Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/' + major + '.0.0.0 Safari/537.36'],
+        };
+    }
 
     install(req, done) {
         const tmp = this.dir + '.new';

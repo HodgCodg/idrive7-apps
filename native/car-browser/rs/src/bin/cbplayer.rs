@@ -18,72 +18,12 @@ use std::ptr;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
-const NSLOT: usize = 3;
+use cbnative::mgvf::{self, FrameFile};
 
-/// the renderer's frame file: 64-byte header + NSLOT slots of I420
-struct FrameFile {
-    base: *mut u8,
-    w: usize,
-    h: usize,
-}
-
-impl FrameFile {
-    fn map(path: &str, w: usize, h: usize) -> Result<Self, String> {
-        let size = 64 + NSLOT * w * h * 3 / 2;
-        let c = std::ffi::CString::new(path).map_err(|e| e.to_string())?;
-        unsafe {
-            let fd = libc::open(c.as_ptr(), libc::O_RDWR | libc::O_CREAT | libc::O_NOFOLLOW, 0o644);
-            if fd < 0 {
-                return Err(format!("open {}: {}", path, std::io::Error::last_os_error()));
-            }
-            if libc::ftruncate(fd, size as libc::off_t) < 0 {
-                let e = std::io::Error::last_os_error();
-                libc::close(fd);
-                return Err(format!("size {}: {}", path, e));
-            }
-            let m = libc::mmap(ptr::null_mut(), size, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED, fd, 0);
-            libc::close(fd);
-            if m == libc::MAP_FAILED {
-                return Err(format!("map {}: {}", path, std::io::Error::last_os_error()));
-            }
-            let base = m as *mut u8;
-            ptr::write_bytes(base, 0, 64);
-            let hdr = base as *mut u32;
-            // magic "MGVF", version 1, w, h, seq, slot, nslot, matrix (1 = BT.709)
-            *hdr = 0x4656_474d;
-            *hdr.add(1) = 1;
-            *hdr.add(2) = w as u32;
-            *hdr.add(3) = h as u32;
-            *hdr.add(6) = NSLOT as u32;
-            *hdr.add(7) = 1;
-            Ok(FrameFile { base, w, h })
-        }
-    }
-
-    fn put(&mut self, f: *const ff::AVFrame) {
-        unsafe {
-            let hdr = self.base as *mut u32;
-            let slot = ((ptr::read_volatile(hdr.add(5)) as usize) + 1) % NSLOT;
-            let (w, h) = (self.w, self.h);
-            let mut d = self.base.add(64 + slot * w * h * 3 / 2);
-            let f = &*f;
-            for y in 0..h {
-                ptr::copy_nonoverlapping(f.data[0].add(y * f.linesize[0] as usize), d.add(y * w), w);
-            }
-            d = d.add(w * h);
-            for p in 1..3 {
-                for y in 0..h / 2 {
-                    ptr::copy_nonoverlapping(f.data[p].add(y * f.linesize[p] as usize), d.add(y * w / 2), w / 2);
-                }
-                d = d.add(w * h / 4);
-            }
-            std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
-            ptr::write_volatile(hdr.add(5), slot as u32);
-            std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
-            let seq = ptr::read_volatile(hdr.add(4));
-            ptr::write_volatile(hdr.add(4), seq.wrapping_add(1));
-        }
-    }
+/// a decoded frame's planes and strides
+fn planes(f: *const ff::AVFrame) -> [(*const u8, usize); 3] {
+    let f = unsafe { &*f };
+    [0, 1, 2].map(|i| (f.data[i] as *const u8, f.linesize[i] as usize))
 }
 
 /// input: a pipe (no seeking) read straight from its fd
@@ -258,14 +198,14 @@ fn play(input: &str, frame_file: &str, start_ms: f64) -> Result<String, String> 
                 }
                 if out.is_none() {
                     let (w, h) = (((*fr).width & !1) as usize, ((*fr).height & !1) as usize);
-                    match FrameFile::map(frame_file, w, h) {
+                    match mgvf::map(frame_file, w, h, 1, 0) {
                         Ok(f) => out = Some(f),
                         Err(e) => {
                             err = e;
                             break 'outer;
                         }
                     }
-                    out.as_mut().unwrap().put(fr); // the first picture, still
+                    out.as_mut().unwrap().put(planes(fr)); // the first picture, still
                     let _ = writeln!(stdout.lock(), "ready {} {}", w, h);
                     let _ = stdout.lock().flush();
                     while clock.go.is_none() && !clock.stop {
@@ -296,7 +236,7 @@ fn play(input: &str, frame_file: &str, start_ms: f64) -> Result<String, String> 
                         }
                         break;
                     }
-                    out.as_mut().unwrap().put(fr);
+                    out.as_mut().unwrap().put(planes(fr));
                     shown += 1;
                     break;
                 }

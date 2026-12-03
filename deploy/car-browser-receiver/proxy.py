@@ -89,7 +89,8 @@ def yt_play(host, vid, start_ms=0):
         if not vs or not aus:
             raise RuntimeError('no H.264 + AAC formats')
         v = max(vs, key=lambda f: ((f.get('height') or 0), (f.get('tbr') or 0)))
-        a = max(aus, key=lambda f: (f.get('abr') or 0))
+        # stereo AAC (itag 140, ~128 kbps): the 5.1 track is 3x the bytes, and every scrub sends the audio again
+        a = max(aus, key=lambda f: ((f.get('audio_channels') or 2) <= 2, f.get('format_id') == '140', -(f.get('abr') or 0)))
         d = os.path.join(ytsend.CACHE, vid); os.makedirs(d, exist_ok=True)
         ap = os.path.join(d, 'audio.' + a['ext'])
         if not os.path.exists(ap):
@@ -102,11 +103,12 @@ def yt_play(host, vid, start_ms=0):
         off, frag_t = fmp4.frag_at(idx, start_ms / 1000.0)
         # audio from start_ms: the original AAC packets cut (no re-encode)
         if start_ms > 0:
-            cut = os.path.join(d, 'audio-cut.m4a')
+            cut = os.path.join(d, 'audio-cut-%s.m4a' % sid)   # one per session: two scrubs may overlap
             r = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-ss', '%.3f' % (start_ms / 1000.0), '-i', ap, '-c', 'copy', '-f', 'mp4', cut], capture_output=True, text=True, timeout=60)
             if r.returncode:
                 raise RuntimeError('audio cut: ' + r.stderr[-300:])
             audio = open(cut, 'rb').read()
+            os.unlink(cut)
         else:
             audio = open(ap, 'rb').read()
         dur_ms = int((info.get('duration') or idx['duration']) * 1000)

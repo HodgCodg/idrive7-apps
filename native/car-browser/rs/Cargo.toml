@@ -8,8 +8,15 @@ edition = "2021"
 name = "cbplayer"
 path = "src/bin/cbplayer.rs"
 
+[[bin]]
+name = "cbweb"
+path = "src/bin/cbweb.rs"
+
 [dependencies]
 libc = "0.2"
+serde_json = "1"
+base64 = "0.22"
+zune-jpeg = "0.4"
 ffmpeg-sys-next = { version = "7", default-features = false, features = ["static", "avcodec", "avformat", "swresample"] }
 
 [profile.release]

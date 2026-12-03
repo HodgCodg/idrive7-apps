@@ -14,6 +14,7 @@ const { Tube } = require('./pl_tube');
 const { Bridge } = require('./pl_bridge');
 const { App } = require('./pl_app');
 const { Engine } = require('./pl_engine');
+const { Web } = require('./pl_web');
 const fs = require('fs');
 const path = require('path');
 
@@ -48,13 +49,14 @@ function create(api) {
     let stopped = false;
     const video = new Video(api);
     const bridge = new Bridge(log);
-    let app = null;
-    const tube = new Tube(Object.assign({}, api, { showVideo: () => { if (app) app.page = 'Player'; api.kick(); } }), video, bridge);
+    let app = null, web = null;
+    const tube = new Tube(Object.assign({}, api, { showVideo: () => { if (web) web.close('video started'); if (app) app.page = 'Player'; api.kick(); } }), video, bridge);
     // the payload's own port (the shell's 8773 routes are fixed): the server's requests channel and the video upload
     // the speed-rule switch survives restarts (0 hours = off until switched back on)
     const RULE_FILE = path.join(ctx.dataDir || require('os').tmpdir(), 'speed-rule.json');
     try { const sr = JSON.parse(fs.readFileSync(RULE_FILE, 'utf8')); video.offForever = !!sr.forever; video.offUntil = Number(sr.until) || 0; } catch (e) { /* none saved: on */ }
-    const engine = new Engine(api, () => !!tube.proc);
+    const engine = new Engine(api, () => !!tube.proc || !!(web && web.proc));
+    web = new Web(Object.assign({}, api, { stopVideo: () => { if (tube.active()) tube.stop('web page opened'); }, videoActive: () => tube.active() }), engine, video);
     let side = null;
     try {
         side = require('http').createServer((q, r) => {
@@ -67,7 +69,7 @@ function create(api) {
                     const st = { page: app.page, edit: app.edit, draws, drawErr, parked: api.parked(), bridge: { connected: bridge.connected(), queued: bridge.q.length, waiting: bridge.waiting.size },
                         yt: { busy: app.yt.busy, error: app.yt.error, starting: app.yt.starting, q: app.yt.q, results: app.yt.results.length, top: app.yt.top },
                         web: { title: app.web.doc && app.web.doc.title, items: app.web.doc && app.web.doc.items.length, error: app.web.error },
-                        tube: tube.state(), engine: engine.state(), log: RING.slice(-(Number(u.query.n) || 200)) };
+                        live: web.state(), tube: tube.state(), engine: engine.state(), log: RING.slice(-(Number(u.query.n) || 200)) };
                     r.writeHead(200, { 'Content-Type': 'application/json' }); return r.end(JSON.stringify(st));
                 }
                 if (u.pathname === '/dev/speed-rule') {   // ?off_hours=N (1-12) off for N hours; ?off_hours=0 off until ?on=1; no arguments: read only
@@ -130,10 +132,12 @@ function create(api) {
         repaint();
     }
 
-    app = new App({ api, bridge, video, tube, G: kit.G, ST, runTests: () => run('button'), soundTest: sound, videoTest,
+    app = new App({ api, bridge, video, tube, live: web, G: kit.G, ST, runTests: () => run('button'), soundTest: sound, videoTest,
         status: () => ({ code: (api.payloadInfo().content || 'built in'), note: state.note, running: state.running, step: state.step, report: state.report }) });
     // the drawn page has these jobs now: leave the HMI bar's test buttons out where the kit runs the screen
     try { ctx.hideButton('BTN_RUN'); ctx.hideButton('BTN_SOUND'); } catch (e) { /* older kit */ }
+    // the live page takes taps and drags that hit none of the app's own buttons
+    try { ctx.onTap((x, y) => app.onTap(x, y)); ctx.onScroll((dy) => app.onScroll(dy)); } catch (e) { log.warn('no touch hooks: ' + e); }
 
     // one probe per start (phones home): memory limits, disk room, and any web engine already on the head unit
     setTimeout(() => {
@@ -190,7 +194,7 @@ function create(api) {
         tab(i) { app.tab(i); return render(); },
         run,   // the server's /cb/run
         start() { return run('app start'); },
-        stop() { stopped = true; try { engine.close(); } catch (e) { /* ignore */ } try { tube.stop('app code replaced'); } catch (e) { /* ignore */ } try { side && side.close(); } catch (e) { /* ignore */ } },
+        stop() { stopped = true; try { web.close('app code replaced'); } catch (e) { /* ignore */ } try { engine.close(); } catch (e) { /* ignore */ } try { tube.stop('app code replaced'); } catch (e) { /* ignore */ } try { side && side.close(); } catch (e) { /* ignore */ } },
     };
 }
 
