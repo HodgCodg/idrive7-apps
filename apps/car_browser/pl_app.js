@@ -269,8 +269,8 @@ class App {
         }
         this.kick();
     }
-    /** YouTube's TV interface in the live browser, on the Web tab */
-    openTv() { this.live.open('https://www.youtube.com/tv', W, H - PAGE_Y); this.tab(1); }
+    /** YouTube TV, the live TV service (tv.youtube.com), in the live browser on the Web tab */
+    openTv() { this.live.open('https://tv.youtube.com/', W, H - PAGE_Y); this.tab(1); }
     /** a tap on none of the app's buttons: on the live page, a click there */
     onTap(x, y) { if (this.page === 'Web' && !this.edit && this.live && this.live.s.on && y >= PAGE_Y) this.live.tap(x, y - PAGE_Y); }
     /** a drag: the live page scrolls with the finger */
