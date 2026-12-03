@@ -49,7 +49,7 @@ function create(api) {
     const video = new Video(api);
     const bridge = new Bridge(log);
     let app = null;
-    const tube = new Tube(Object.assign({}, api, { showVideo: () => { if (app) app.page = 'Player'; api.kick(); } }), video);
+    const tube = new Tube(Object.assign({}, api, { showVideo: () => { if (app) app.page = 'Player'; api.kick(); } }), video, bridge);
     // the payload's own port (the shell's 8773 routes are fixed): the server's requests channel and the video upload
     // the speed-rule switch survives restarts (0 hours = off until switched back on)
     const RULE_FILE = path.join(ctx.dataDir || require('os').tmpdir(), 'speed-rule.json');

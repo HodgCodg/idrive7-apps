@@ -14,4 +14,11 @@ docker run --rm -u "$(id -u):$(id -g)" -v "$PWD":/w -w /w cbbuild:ff sh -c '
     gcc -O2 -Wall -Wextra -march=x86-64 -msse4.2 -mtune=silvermont -fstack-protector-strong -D_FORTIFY_SOURCE=2 -s "$f" -o "out/bin/$n" \
         -Wl,--dynamic-linker=/lib/ld-linux-x86-64.so.2 $libs -ldl -lpthread
   done'
+# the Rust programs (cbplayer): cargo-zigbuild against glibc 2.27, FFmpeg linked statically from out/ff (Dockerfile.ffmpeg)
+if command -v cargo-zigbuild >/dev/null && [ -d out/ff ]; then
+    (cd rs && cargo zigbuild --release --target x86_64-unknown-linux-gnu.2.27)
+    cp rs/target/x86_64-unknown-linux-gnu/release/cbplayer out/bin/
+else
+    echo "cargo-zigbuild or out/ff missing: cbplayer not built" >&2
+fi
 ls -l out/bin

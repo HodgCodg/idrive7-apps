@@ -1,0 +1,20 @@
+[package]
+name = "cbnative"
+description = "Car Browser native parts for the head unit (Apollo Lake, glibc 2.27)"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "cbplayer"
+path = "src/bin/cbplayer.rs"
+
+[dependencies]
+libc = "0.2"
+ffmpeg-sys-next = { version = "7", default-features = false, features = ["static", "avcodec", "avformat", "swresample"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

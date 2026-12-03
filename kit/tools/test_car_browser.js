@@ -53,7 +53,7 @@ const get = (port, p, method) => new Promise((res, rej) => { const r = http.requ
     assert(Array.isArray(report.tone.attempts[0].timeline) && !fs.existsSync(calls[0][1]), 'tone file removed');
     assert(report.exec && Object.keys(report.exec).length >= 3, 'exec test');
     const app = new App({ api: { parked: () => true, kick() {} }, bridge: { connected: () => true }, video: { state: {}, draw: () => false, gpuInfo: () => ({}) },
-        tube: { state: () => ({ phase: 'idle' }) }, G, ST, status: () => ({ code: 'test', report }), runTests() {}, soundTest() {}, videoTest() {} });
+        tube: { state: () => ({ phase: 'idle' }), active: () => false }, G, ST, status: () => ({ code: 'test', report }), runTests() {}, soundTest() {}, videoTest() {} });
     app.yt.results = [{ id: 'a', title: 'A video', channel: 'C', duration: 61 }];
     app.web.doc = { url: 'https://x', title: 'T', items: [{ t: 'p', text: 'text' }, { t: 'a', text: 'link', href: 'https://y' }] };
     PAGES.concat(['kb']).forEach((p) => {

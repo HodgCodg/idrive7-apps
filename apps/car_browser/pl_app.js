@@ -49,7 +49,7 @@ class App {
     }
     async ytPlay(item) {
         this.api.log.info('yt play tapped: ' + item.id + ' ' + item.title);
-        this.yt.error = null; this.yt.starting = item.title; this.kick();
+        this.yt.error = null; this.yt.starting = item.title; this.ctlUntil = Date.now() + 5000; this.kick();
         try {
             const r = await this.bridge.ask('yt_play', { vid: item.id }, 20000);
             if (r.error) throw new Error(r.error);
@@ -80,6 +80,7 @@ class App {
         const badges = [this.video.ruleOff && this.video.ruleOff() && { text: 'SPEED RULE OFF' }, !this.bridge.connected() && { text: 'SERVER OFFLINE' }, tube.phase === 'playing' && { text: 'PLAYING' }];
         G.frame(cv, t, PAGES, PAGES.indexOf(this.page), badges);
         if (this.edit) return this.drawKeyboard(cv, t);
+        if (this.page === 'Player') return this.drawPlayer(cv, t, tube);
         if (this.page === 'YouTube') this.drawYouTube(cv, t);
         else if (this.page === 'Web') this.drawWeb(cv, t);
         else if (this.page === 'Player') this.drawPlayer(cv, t, tube);
@@ -178,29 +179,58 @@ class App {
         this.pager(cv, t, ly, rows * lh, L.length, rows, (v) => { this.web.top = v; }, this.web.top, 'web');
     }
 
+    /** the player: the picture fills the app's area; a tap shows the controls (they stay while paused) */
     drawPlayer(cv, t, tube) {
-        const G = this.G, vs = this.video.state;
-        const vh = BOTTOM - TOP - 20, vw = Math.round(vh * 16 / 9), vx = 20, vy = TOP + 10;
-        cv.fillRect(vx, vy, vw, vh, '#000000');
-        const shown = this.video.draw(cv, vx, vy, vw, vh, 6);
-        const x = vx + vw + 24, w = W - x - 20;
-        const L = [];
-        if (tube.phase !== 'idle') {
-            L.push([tube.title || 'Video', 'bold', t.text]);
-            L.push([tube.phase + (tube.phase === 'playing' ? '  ' + dur(tube.playingS) : ''), 'label', t.accent]);
-            L.push(['Received ' + (tube.videoBytes / 1048576).toFixed(0) + ' MB' + (tube.videoDone ? ' (all)' : ''), 'label', t.dim]);
-            if (tube.error) L.push(['Error: ' + tube.error, 'label', t.warn]);
-        } else if (vs.playing) L.push(['Test clip', 'bold', t.text]);
-        else L.push(['Nothing playing. Pick a video on the YouTube tab.', 'label', t.dim]);
-        if (vs.playing && !shown && this.api.parked() === false) L.push(['Picture hidden while driving. Sound continues.', 'label', t.warn]);
-        else if (vs.playing && !shown) L.push(['Renderer not ready: ' + JSON.stringify(this.video.gpuInfo()), 'label', t.warn]);
-        let y = vy + 30;
-        L.forEach((l) => wrap(cv, l[0], w, 22, l[1]).forEach((s) => { cv.text(s, x, y, 22, l[2], { font: l[1] }); y += 30; }));
-        if (this.tube.proc) G.button(cv, t, x, BOTTOM - 80, Math.min(w, 260), 60, 'Stop', () => this.tube.stop('stopped by you'), { key: 'stop', color: t.cold || t.accent });
-        // the renderer hides an app that has not sent anything for 3 s: this line changes every second
-        cv.text(new Date().toTimeString().slice(0, 8), W - 30, BOTTOM - 6, 16, t.dim, { align: 'right', font: 'label' });
+        const G = this.G, vs = this.video.state, now = Date.now();
+        const y0 = cv.chrome ? 0 : TOP, H = cv.h || 520, ah = H - y0;
+        cv.fillRect(0, y0, W, ah, '#000000');
+        const vh = ah, vw = Math.min(W, Math.round(vh * 16 / 9)), vx = Math.round((W - vw) / 2);
+        const shown = this.video.draw(cv, vx, y0, vw, vh, 0);
+        const active = this.tube.active();
+        const paused = tube.phase === 'paused', busy = tube.phase === 'seeking' || tube.phase === 'starting' || tube.phase === 'receiving';
+        // a tap anywhere on the picture toggles the controls: registered LAST (the kit takes the first target a tap is in)
+        const toggle = () => cv.target(0, y0, W, ah, () => { this.ctlUntil = this.ctlUntil > Date.now() ? 0 : Date.now() + 4000; this.kick(); }, 'video');
+        if (!active && !vs.playing) {
+            cv.text(tube.phase && tube.phase !== 'idle' ? tube.phase : 'Nothing playing. Pick a video on the YouTube tab.', W / 2, y0 + ah / 2, 26, t.dim, { align: 'center', font: 'label' });
+            if (tube.error) cv.text(clip(cv, 'Error: ' + tube.error, W - 80, 20, 'label'), W / 2, y0 + ah / 2 + 40, 20, t.warn, { align: 'center', font: 'label' });
+            return toggle();
+        }
+        if (busy) cv.text(tube.phase === 'seeking' ? 'Loading ' + dur(Math.floor((tube.posMs || 0) / 1000)) + '...' : 'Starting...', W / 2, y0 + 96, 24, '#ffffff', { align: 'center', font: 'bold' });
+        if (vs.playing && !shown && this.api.parked() === false && !(this.video.ruleOff && this.video.ruleOff())) cv.text('Picture hidden while driving. Sound continues.', W / 2, y0 + ah / 2, 24, t.warn, { align: 'center', font: 'label' });
+        const show = paused || busy || this.ctlUntil > now || !active;
+        if (show) {
+            // the controls: title on top; scrub bar, buttons and times at the bottom
+            cv.fillRect(0, y0, W, 56, '#000000a0');
+            cv.text(clip(cv, tube.title || 'Video', W - 260, 24, 'bold'), 24, y0 + 36, 24, '#ffffff', { font: 'bold' });
+            G.button(cv, t, W - 200, y0 + 6, 180, 44, 'Close', () => { this.tube.stop('closed by you'); this.page = 'YouTube'; this.kick(); }, { key: 'pclose' });
+            const by = H - 132;
+            cv.fillRect(0, by, W, H - by, '#000000a8');
+            const durMs = tube.durMs || 0, pos = Math.max(0, Math.min(durMs || Infinity, tube.posMs || 0));
+            const bx = 40, bw = W - 80, barY = by + 30;
+            cv.roundRect(bx, barY - 4, bw, 8, 4, '#ffffff40');
+            if (durMs > 0) {
+                const fx = bx + Math.round(bw * pos / durMs);
+                cv.roundRect(bx, barY - 4, Math.max(8, fx - bx), 8, 4, t.accent);
+                cv.roundRect(fx - 10, barY - 10, 20, 20, 10, '#ffffff');
+                // tap the bar anywhere: 80 slices, each a scrub point
+                const n = 80;
+                for (let i = 0; i < n; i++) {
+                    const sx = bx + Math.round(bw * i / n), sw = Math.round(bw / n) + 1;
+                    cv.target(sx, barY - 26, sw, 52, () => { this.ctlUntil = Date.now() + 4000; this.tube.seek(durMs * (i + 0.5) / n); }, 'scrub' + i);
+                }
+            }
+            const ty = by + 92;
+            cv.text(dur(Math.floor(pos / 1000)) + (durMs ? ' / ' + dur(Math.floor(durMs / 1000)) : ''), bx, ty + 8, 24, '#ffffff', { font: 'label' });
+            const cx = W / 2;
+            G.button(cv, t, cx - 290, ty - 28, 170, 56, '-10 s', () => { this.ctlUntil = Date.now() + 4000; this.tube.seek((tube.posMs || 0) - 10000); }, { key: 'pback' });
+            G.button(cv, t, cx - 100, ty - 28, 200, 56, paused ? 'Play' : 'Pause', () => { this.ctlUntil = Date.now() + 4000; if (paused) this.tube.resume(); else this.tube.pause(); }, { key: 'pplay', color: t.cold || t.accent });
+            G.button(cv, t, cx + 120, ty - 28, 170, 56, '+10 s', () => { this.ctlUntil = Date.now() + 4000; this.tube.seek((tube.posMs || 0) + 10000); }, { key: 'pfwd' });
+            if (tube.error) cv.text(clip(cv, tube.error, 520, 18, 'label'), W - 40, ty + 8, 18, t.warn, { align: 'right', font: 'label' });
+        }
+        toggle();
+        // the renderer hides an app that has not sent anything for 3 s: this pixel changes every second
+        cv.fillRect(W - 2, H - 2, 1, 1, (Math.floor(now / 1000) % 2) ? '#010101' : '#000000');
     }
-
     drawTests(cv, t) {
         const G = this.G, y0 = TOP + 10;
         let bx = 20;

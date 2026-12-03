@@ -175,9 +175,13 @@ def action(a, q):
         return car(8774, '/dev/speed-rule?' + ('on=1' if q.get('on') == '1' else 'off_hours=%d' % max(0, min(12, int(q.get('hours', '2'))))))
     if a == 'stop':
         return car(8774, '/tube/stop', 'POST')
+    if a in ('pause', 'resume'):
+        return car(8774, '/tube/' + a, 'POST')
+    if a == 'seek':
+        return car(8774, '/tube/seek?ms=%d' % int(float(q.get('s') or 0) * 1000), 'POST')
     if a == 'play':
         target = (q.get('url') or '').strip()
-        offset = int(q.get('offset') or 0)
+        start_ms = int(float(q.get('offset') or 0) * 1000)   # the field is 'start at (s)'
         m = re.search(r'(?:v=|youtu\.be/|shorts/)([\w-]{11})', target)
         if not m:   # search words: play the first result
             res = proxy.yt_search(target).get('results') or []
@@ -189,7 +193,7 @@ def action(a, q):
         h = car_host()
         if not h:
             raise RuntimeError('car not reachable')
-        return job('play on car: ' + title[:60], lambda: (proxy.yt_play(h, vid, offset), 'sent ' + vid)[1])
+        return job('play on car: ' + title[:60], lambda: (proxy.yt_play(h, vid, start_ms), 'sent ' + vid)[1])
     if a == 'web':
         t = (q.get('url') or '').strip()
         is_url = re.match(r'^(https?://)?[\w-]+(\.[\w-]+)+(/\S*)?$', t) and ' ' not in t
@@ -240,8 +244,8 @@ table{width:100%;border-collapse:collapse}td{padding:4px 6px;border-bottom:1px s
 <section><h2>Speed rule (picture hidden while moving)</h2><div id="rule" class="k">Switch it off for bench testing: for N hours, or 0 = until you switch it back on (survives app restarts).</div>
 <div class="row"><select id="hours"><option value="0">0 (until switched on)</option><option>1</option><option selected>2</option><option>4</option><option>8</option><option>12</option></select><span class="k">hours</span>
 <button class="bad" onclick="act('speed-rule',{hours:v('hours')})">Switch off</button><button onclick="act('speed-rule',{on:1})">Switch back on</button></div></section>
-<section><h2>YouTube on the car</h2><div class="row"><input id="yt" class="wide" placeholder="YouTube link or search words"><input id="off" style="width:90px" placeholder="offset ms"></div>
-<div class="row"><button class="pri" onclick="act('play',{url:v('yt'),offset:v('off')||0})">Play on car</button><button onclick="search()">Search</button><button class="bad" onclick="act('stop')">Stop</button></div>
+<section><h2>YouTube on the car</h2><div class="row"><input id="yt" class="wide" placeholder="YouTube link or search words"><input id="off" style="width:90px" placeholder="start at (s)"></div>
+<div class="row"><button class="pri" onclick="act('play',{url:v('yt'),offset:v('off')||0})">Play on car</button><button onclick="search()">Search</button><button onclick="act('pause')">Pause</button><button onclick="act('resume')">Resume</button><button onclick="act('seek',{s:v('off')||0})">Seek to start-at</button><button class="bad" onclick="act('stop')">Stop</button></div>
 <div id="tube" class="mono"></div><div id="results"></div></section>
 <section><h2>Web page as the car gets it</h2><div class="row"><input id="web" class="wide" placeholder="address or search words"><button onclick="web()">Fetch</button></div><div id="webout"></div></section>
 <section><h2>Web engine on the car (Chrome headless)</h2><div id="engine" class="k"></div><div class="row"><button onclick="if(confirm('Send the ~100 MB engine to the car over its connection?'))act('engine-install')">Install / update engine</button><button onclick="act('engine-test')">Run engine test</button></div></section>

@@ -28,6 +28,7 @@ def load(name, file):
 
 receiver = load('receiver', 'receiver.py')
 ytsend = load('ytsend', 'yt-send.py')
+fmp4 = load('fmp4', 'fmp4.py')
 
 
 def log(m):
@@ -49,13 +50,41 @@ def yt_search(q):
     return {'q': q, 'results': out}
 
 
-def yt_play(host, vid, offset):
-    """audio file first (small, the player needs all of it), then the video track forwarded AS IT DOWNLOADS (chunked)"""
+CHUNK = 1 << 20
+
+
+def put_bytes(host, path, data, timeout=120):
+    c = http.client.HTTPConnection(host, PORT, timeout=timeout)
+    c.request('PUT', path, body=data, headers={'Content-Type': 'application/octet-stream', 'Content-Length': str(len(data))})
+    r = c.getresponse()
+    return r.status, r.read().decode('utf-8', 'replace')
+
+
+INFO = {}
+
+
+def yt_info(vid):
+    """yt-dlp's formats for a video, kept 1 h (its stream URLs last ~6 h): a scrub or resume then starts in ~1 s, not ~5"""
+    hit = INFO.get(vid)
+    if hit and time.time() - hit[0] < 3600:
+        return hit[1]
+    info = json.loads(ytsend.ytdlp('-J', 'https://www.youtube.com/watch?v=' + vid).stdout)
+    INFO[vid] = (time.time(), info)
+    return info
+
+
+def yt_play(host, vid, start_ms=0):
+    """A session from start_ms: the audio cut there (original packets, -c copy), then the video as YouTube's own bytes:
+    the file's header (ftyp + moov) and the fragments from the one holding start_ms, in 1 MB chunks the car takes as it
+    plays. Stops when the car refuses a chunk (a newer session, a pause, a stop)."""
     url = 'https://www.youtube.com/watch?v=' + vid
+    sid = '%d%03d' % (time.time(), int(time.time() * 1000) % 1000)
+    t0 = time.time()
     try:
-        info = json.loads(ytsend.ytdlp('-J', url).stdout)
+        info = yt_info(vid)
         fmts = info.get('formats', [])
-        vs = [f for f in fmts if (f.get('vcodec') or '').startswith('avc1') and f.get('acodec') in (None, 'none') and (f.get('height') or 0) <= 720 and (f.get('fps') or 30) <= 30]
+        vs = [f for f in fmts if (f.get('vcodec') or '').startswith('avc1') and f.get('acodec') in (None, 'none') and (f.get('height') or 0) <= 720
+              and (f.get('fps') or 30) <= 30 and f.get('protocol') in ('https', 'http') and f.get('url')]
         aus = [f for f in fmts if (f.get('acodec') or '').startswith('mp4a') and f.get('vcodec') in (None, 'none')]
         if not vs or not aus:
             raise RuntimeError('no H.264 + AAC formats')
@@ -67,28 +96,47 @@ def yt_play(host, vid, offset):
             r = ytsend.ytdlp('-f', a['format_id'], '-o', ap, url)
             if r.returncode or not os.path.exists(ap):
                 raise RuntimeError('audio download: ' + r.stderr[-300:])
-        q = urllib.parse.urlencode({'title': info.get('title', vid), 'offset': offset or 0})
-        ytsend.put(host, '/tube/audio?' + q, ap, 'audio/mp4')
-        errf = open(os.path.join(d, 'ytdlp.err'), 'w+')
-        p = subprocess.Popen([ytsend.YTDLP, '--js-runtimes', 'node', '--no-warnings', '-q', '-f', v['format_id'], '-o', '-', url], stdout=subprocess.PIPE, stderr=errf)
-        c = http.client.HTTPConnection(host, PORT, timeout=600)
-        got = [0]
-
-        def chunks():
-            while True:
-                b = p.stdout.read(256 * 1024)
-                if not b:
-                    return
-                got[0] += len(b)
-                yield b
-        t0 = time.time()
-        c.request('PUT', '/tube/video', body=chunks(), headers={'Content-Type': 'video/mp4'}, encode_chunked=True)
-        body = c.getresponse().read().decode()
-        p.wait(timeout=30)
-        errf.seek(0); err = errf.read()[-400:].strip()
-        log('yt_play %s: %d bytes from yt-dlp (exit %s), forwarded in %.0f s: %s%s' % (vid, got[0], p.returncode, time.time() - t0, body[:160], (' | yt-dlp: ' + err) if err else ''))
+        # the video's index first: the scrub lands on a fragment start (the player skips frames before start_ms)
+        read = fmp4.http_reader(v['url'])
+        idx = fmp4.index(read)
+        off, frag_t = fmp4.frag_at(idx, start_ms / 1000.0)
+        # audio from start_ms: the original AAC packets cut (no re-encode)
+        if start_ms > 0:
+            cut = os.path.join(d, 'audio-cut.m4a')
+            r = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-ss', '%.3f' % (start_ms / 1000.0), '-i', ap, '-c', 'copy', '-f', 'mp4', cut], capture_output=True, text=True, timeout=60)
+            if r.returncode:
+                raise RuntimeError('audio cut: ' + r.stderr[-300:])
+            audio = open(cut, 'rb').read()
+        else:
+            audio = open(ap, 'rb').read()
+        dur_ms = int((info.get('duration') or idx['duration']) * 1000)
+        q = urllib.parse.urlencode({'sid': sid, 'vid': vid, 'title': info.get('title', vid), 'start': int(start_ms), 'dur': dur_ms})
+        st, body = put_bytes(host, '/tube/audio?' + q, audio)
+        if st != 200:
+            raise RuntimeError('car refused the audio: %s %s' % (st, body[:200]))
+        # video: header, then the fragments from `off`, read from YouTube by range as the car takes them
+        size = int(v.get('filesize') or 0) or (idx['frags'][-1]['off'] + idx['frags'][-1]['size'])
+        init = read(0, idx['init'][1])
+        pos, n, sent = off, 0, 0
+        pending = init
+        while True:
+            want = min(CHUNK, size - pos)
+            if want > 0:
+                pending += read(pos, want)
+                pos += want
+            last = pos >= size
+            n += 1
+            st, body = put_bytes(host, '/tube/chunk?sid=%s&n=%d%s' % (sid, n, '&last=1' if last else ''), pending)
+            sent += len(pending)
+            pending = b''
+            if st != 200:
+                log('yt_play %s from %d s: car stopped taking chunks (%s) after %d chunks, %.1f MB' % (vid, start_ms // 1000, st, n, sent / 1e6))
+                return
+            if last:
+                break
+        log('yt_play %s from %d s: all %.1f MB sent in %.0f s' % (vid, start_ms // 1000, sent / 1e6, time.time() - t0))
     except BaseException as e:   # SystemExit included
-        log('yt_play %s failed: %s' % (vid, e))
+        log('yt_play %s from %d s failed: %s' % (vid, (start_ms or 0) // 1000, e))
 
 
 # ---------------------------------------------------------------- web pages as text
@@ -194,7 +242,7 @@ def answer(host, req):
         if kind == 'yt_search':
             out = yt_search(req.get('q'))
         elif kind == 'yt_play':
-            threading.Thread(target=yt_play, args=(host, req.get('vid') or req['id'], req.get('offset')), daemon=True).start()
+            threading.Thread(target=yt_play, args=(host, req.get('vid') or req['id'], int(req.get('start') or 0)), daemon=True).start()
             out = {'ok': True}
         elif kind == 'web_get':
             out = web_get(req.get('url'), req.get('q'))

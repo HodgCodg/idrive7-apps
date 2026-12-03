@@ -1,0 +1,7 @@
+# the head unit has its loader at /lib (no /lib64); glibc 2.27 via cargo zigbuild --target x86_64-unknown-linux-gnu.2.27
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "target-cpu=silvermont", "-C", "target-feature=+sse4.2,+popcnt", "-C", "link-arg=-Wl,--dynamic-linker=/lib/ld-linux-x86-64.so.2"]
+
+[env]
+FFMPEG_DIR = { value = "../out/ff", relative = true }
+LIBCLANG_PATH = "/usr/lib/llvm-18/lib"
