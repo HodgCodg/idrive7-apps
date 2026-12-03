@@ -7,16 +7,39 @@
 
 The car is found like receiver.py finds it (CB_CAR hint, else tailnet peers named mgu*). The signing key is
 ~/.car-browser-ota/ota-private.pem (CB_OTA_KEY to override); it is never in git. Helpers are built by
-native/car-browser/build.sh (glibc 2.27, no AVX) and picked up from native/car-browser/out/.
+native/car-browser/build.sh (glibc 2.27, no AVX) and picked up from native/car-browser/out/bin/.
+The code sent is the pushed branch (origin/hba-assist, a clean worktree), never the working tree.
 """
 import gzip, hashlib, importlib.util, json, os, re, subprocess, sys, time, base64, urllib.request, urllib.error
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
-APP = os.environ.get('CB_PAYLOAD_DIR', os.path.join(ROOT, 'apps', 'car_browser'))   # CB_PAYLOAD_DIR: tests only
-SHELL_SRC = os.path.join(ROOT, 'apps', 'car_browser', 'main.js')
-NATIVE = os.environ.get('CB_NATIVE_DIR', os.path.join(ROOT, 'native', 'car-browser', 'out'))
-ASSETS = os.environ.get('CB_ASSETS_DIR', os.path.join(os.path.dirname(NATIVE), 'assets'))   # test media (native/car-browser/make_assets.sh)
+APP = os.environ.get('CB_PAYLOAD_DIR')   # tests only; otherwise the PUSHED branch (deploy_tree), never the working tree
+SHELL_SRC = None
+NATIVE = os.environ.get('CB_NATIVE_DIR', os.path.join(ROOT, 'native', 'car-browser', 'out', 'bin'))
+BRANCH = os.environ.get('CB_BRANCH', 'hba-assist')
+DEPLOY_WT = os.path.expanduser(os.environ.get('CB_DEPLOY_WT', '~/.cache/car-browser/deploy-wt'))
+
+
+def deploy_tree():
+    """the app's code as pushed (origin/<branch>), in a clean detached worktree: half-edited files never reach the car.
+    CB_SOURCE=working uses the working tree (the test suites)."""
+    if os.environ.get('CB_SOURCE') == 'working':
+        return ROOT
+    g = lambda *a, **k: subprocess.run(['git', '-C', ROOT] + list(a), capture_output=True, text=True, timeout=120, **k)
+    g('fetch', '-q', 'origin', BRANCH)
+    ref = 'origin/' + BRANCH
+    if not os.path.isdir(os.path.join(DEPLOY_WT, '.git')) and not os.path.isfile(os.path.join(DEPLOY_WT, '.git')):
+        g('worktree', 'prune')
+        r = g('worktree', 'add', '-q', '--detach', DEPLOY_WT, ref)
+        if r.returncode:
+            raise RuntimeError('deploy worktree: ' + r.stderr.strip())
+    w = lambda *a: subprocess.run(['git', '-C', DEPLOY_WT] + list(a), capture_output=True, text=True, timeout=120)
+    w('checkout', '-q', '--detach', '-f', ref)
+    w('reset', '-q', '--hard', ref)
+    w('clean', '-q', '-fdx', 'apps')
+    return DEPLOY_WT
+ASSETS = os.environ.get('CB_ASSETS_DIR', os.path.join(ROOT, 'native', 'car-browser', 'assets'))   # test media (native/car-browser/make_assets.sh)
 KEY = os.environ.get('CB_OTA_KEY', os.path.expanduser('~/.car-browser-ota/ota-private.pem'))
 
 spec = importlib.util.spec_from_file_location('receiver', os.path.join(HERE, 'receiver.py'))
@@ -33,12 +56,16 @@ def call(base, path, method='GET', data=None, headers=None, timeout=60):
 
 
 def build():
+    global APP, SHELL_SRC
+    src = deploy_tree() if not os.environ.get('CB_PAYLOAD_DIR') else ROOT
+    APP = os.environ.get('CB_PAYLOAD_DIR') or os.path.join(src, 'apps', 'car_browser')
+    SHELL_SRC = os.path.join(src, 'apps', 'car_browser', 'main.js')
     files = []
     for n in sorted(os.listdir(APP)):
         if re.match(r'pl_[A-Za-z0-9_]+\.js$', n):
             files.append((n, os.path.join(APP, n), '644'))
     if os.path.isdir(NATIVE):
-        for n in sorted(os.listdir(NATIVE)):   # the helper programs only (out/ also holds the engine build: dl/, engine/)
+        for n in sorted(os.listdir(NATIVE)):   # the helper programs only
             if os.path.isfile(os.path.join(NATIVE, n)):
                 files.append(('bin/' + n, os.path.join(NATIVE, n), '755'))
     if os.path.isdir(ASSETS):

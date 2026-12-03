@@ -17,7 +17,7 @@ const make = () => {
     p.boot(); p.load({ log, payloadInfo: () => p.info(), parked: () => true, kick() {}, ctx: {}, home: {}, version: 'T1', kit: {} });
     return p;
 };
-const push = (args, env) => new Promise((res) => cp.execFile('python3', [path.join(ROOT, 'deploy', 'car-browser-receiver', 'ota-push.py')].concat(args || []), { env: Object.assign({}, process.env, { CB_CAR: 'http://127.0.0.1:8773' }, env || {}) }, (e, out, err) => res({ code: e ? e.code : 0, out: String(out), err: String(err) })));
+const push = (args, env) => new Promise((res) => cp.execFile('python3', [path.join(ROOT, 'deploy', 'car-browser-receiver', 'ota-push.py')].concat(args || []), { env: Object.assign({}, process.env, { CB_CAR: 'http://127.0.0.1:8773', CB_SOURCE: 'working' }, env || {}) }, (e, out, err) => res({ code: e ? e.code : 0, out: String(out), err: String(err) })));
 const req = (method, url, body, headers) => new Promise((res, rej) => {
     const u = require('url').parse('http://127.0.0.1:8773' + url);
     const r = http.request({ hostname: u.hostname, port: u.port, path: u.path, method, headers }, (x) => { let b = ''; x.on('data', (d) => { b += d; }); x.on('end', () => res({ code: x.statusCode, body: b })); });

@@ -12,7 +12,7 @@ const hu = headUnit(path.join(ROOT, 'dist', 'car_browser'), { dataDir: path.join
 hu.ctx.signals = { watch: async () => ({ available: false, shutdown() {} }), proxy: async () => { throw new Error('no car'); }, call: async () => { throw new Error('no car'); }, on: async () => {} };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const get = (p) => new Promise((res, rej) => http.get({ hostname: '127.0.0.1', port: 8773, path: p }, (x) => { let b = ''; x.on('data', (d) => { b += d; }); x.on('end', () => res(JSON.parse(b))); }).on('error', rej));
-const push = (dir, args) => new Promise((res) => cp.execFile('python3', [path.join(ROOT, 'deploy', 'car-browser-receiver', 'ota-push.py')].concat(args || []), { env: Object.assign({}, process.env, { CB_CAR: 'http://127.0.0.1:8773', CB_PAYLOAD_DIR: dir, CB_NATIVE_DIR: path.join(tmp, 'none') }) }, (e, out, err) => res({ code: e ? e.code : 0, text: out + err })));
+const push = (dir, args) => new Promise((res) => cp.execFile('python3', [path.join(ROOT, 'deploy', 'car-browser-receiver', 'ota-push.py')].concat(args || []), { env: Object.assign({}, process.env, { CB_CAR: 'http://127.0.0.1:8773', CB_SOURCE: 'working', CB_PAYLOAD_DIR: dir, CB_NATIVE_DIR: path.join(tmp, 'none') }) }, (e, out, err) => res({ code: e ? e.code : 0, text: out + err })));
 // a payload dir = the real pl_* files, with pl_index.js optionally changed
 const payload = (name, edit) => {
     const d = path.join(tmp, name); fs.mkdirSync(d);

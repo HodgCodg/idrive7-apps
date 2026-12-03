@@ -102,8 +102,9 @@ class Untar extends require('stream').Writable {
 class Engine {
     constructor(api, busy) {
         this.api = api; this.log = api.log; this.busy = busy || (() => false);
-        this.dir = path.join(api.ctx.dataDir, 'engine');
-        this.home = path.join(api.ctx.dataDir, 'engine-home');
+        const dd = api.ctx.dataDir || require('os').tmpdir();
+        this.dir = path.join(dd, 'engine');
+        this.home = path.join(dd, 'engine-home');
         this.s = { installing: false, installed: false, version: null, bytes: 0, test: null, testing: false, error: null };
         this.refresh();
         this.proxy = null;
@@ -208,7 +209,7 @@ class Engine {
     handle(req, res, u) {
         const send = (code, o) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
         if (u.pathname === '/web/engine' && req.method === 'PUT') {
-            if (this.s.installing) { req.resume(); return send(409, { error: 'already installing' }); }
+            if (this.s.installing) { send(409, { error: 'already installing' }); return req.destroy(); }   // cut it: reading it would pull it all over the car's data
             return this.install(req, (e, info) => send(e ? 500 : 200, e ? { error: e.message } : Object.assign({ ok: true }, info)));
         }
         if (u.pathname === '/web/engine') return send(200, this.state());

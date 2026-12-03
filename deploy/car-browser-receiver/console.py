@@ -31,7 +31,7 @@ STATE = {'host': None, 'jobs': []}
 ENGINE = os.environ.get('CB_ENGINE_DIR', os.path.join(HERE, '..', '..', 'native', 'car-browser', 'out', 'engine'))
 
 
-def engine_push():
+def engine_push(force=False):
     """stream the web engine (native/car-browser/build-engine.sh) to the car as a .tar.gz; it unpacks as it arrives"""
     eng = os.path.abspath(ENGINE)
     if not os.path.exists(os.path.join(eng, 'chrome-headless-shell')):
@@ -39,6 +39,12 @@ def engine_push():
     h = car_host()
     if not h:
         raise RuntimeError('car not reachable')
+    want = open(os.path.join(eng, 'VERSION')).read().strip() if os.path.exists(os.path.join(eng, 'VERSION')) else None
+    st = car(8774, '/web/engine')   # check first: never send 114 MB the car does not need
+    if st.get('installing'):
+        return 'not sent: the car is installing already (%.0f MB in)' % (st.get('bytes', 0) / 1e6)
+    if st.get('installed') and st.get('version') == want and not force:
+        return 'not sent: the car has engine %s already (use reinstall to force)' % want
     p = subprocess.Popen(['tar', '-C', os.path.dirname(eng), '-czf', '-', os.path.basename(eng)], stdout=subprocess.PIPE)
     sent = [0]
 
@@ -160,7 +166,7 @@ def action(a, q):
             os.makedirs(os.path.dirname(AUTO_OFF), exist_ok=True); open(AUTO_OFF, 'w').close()
         return {'autoPush': not os.path.exists(AUTO_OFF)}
     if a == 'engine-install':
-        return job('install web engine on car', engine_push)
+        return job('install web engine on car', lambda: engine_push(q.get('force') == '1'))
     if a == 'engine-test':
         return job('web engine test on car', lambda: json.dumps(car(8774, '/web/test', 'POST', timeout=300))[:3000])
     if a == 'run-tests':

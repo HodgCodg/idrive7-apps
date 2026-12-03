@@ -52,7 +52,7 @@ function create(api) {
     const tube = new Tube(Object.assign({}, api, { showVideo: () => { if (app) app.page = 'Player'; api.kick(); } }), video);
     // the payload's own port (the shell's 8773 routes are fixed): the server's requests channel and the video upload
     // the speed-rule switch survives restarts (0 hours = off until switched back on)
-    const RULE_FILE = path.join(ctx.dataDir, 'speed-rule.json');
+    const RULE_FILE = path.join(ctx.dataDir || require('os').tmpdir(), 'speed-rule.json');
     try { const sr = JSON.parse(fs.readFileSync(RULE_FILE, 'utf8')); video.offForever = !!sr.forever; video.offUntil = Number(sr.until) || 0; } catch (e) { /* none saved: on */ }
     const engine = new Engine(api, () => !!tube.proc);
     let side = null;
