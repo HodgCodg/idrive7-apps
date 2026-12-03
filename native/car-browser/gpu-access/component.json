@@ -1,7 +1,7 @@
 {
   "id": "car-browser-gpu",
   "kind": "tool",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "title": "GPU video decoding for apps",
   "description": "Lets apps use the head unit's GPU render node (hardware video decoding, as CarPlay uses): Car Browser plays video with it. The display device stays the system's",
   "optional": true,
