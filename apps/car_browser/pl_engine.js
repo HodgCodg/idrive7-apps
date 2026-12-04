@@ -105,6 +105,11 @@ class Untar extends require('stream').Writable {
 class Engine {
     constructor(api, busy) {
         this.api = api; this.log = api.log; this.busy = busy || (() => false);
+        // the tool's network check, kept for the server: on each network change (a phone hotspot that passes no data
+        // cannot be seen live) and every 15 min; saved reports go to the server when the car is reachable again
+        this.netKey = null; this.netAt = 0;
+        const t = setInterval(() => this.netWatch(), 60000); if (t.unref) t.unref();
+        setTimeout(() => this.netWatch(), 20000);
         const dd = api.ctx.dataDir || require('os').tmpdir();
         this.own = path.join(dd, 'engine');   // in the app's data folder (its disk quota: about 300 MB)
         this.dir = this.own;
@@ -267,6 +272,26 @@ class Engine {
         try { this.api.home.save('engine-' + rep.when.replace(/[:.]/g, '-') + '.json', rep); } catch (e) { this.log.warn('engine report: ' + e); }
         this.api.kick();
         return rep;
+    }
+
+    netWatch() {
+        if (!fs.existsSync(ENGINE_SOCK)) return;
+        let key = '';
+        try { const n = require('os').networkInterfaces(); key = Object.keys(n).filter((k) => /^(wlan|eth|usb|enx)/.test(k)).sort().map((k) => k + '=' + n[k].map((a) => a.address).join(',')).join(' '); } catch (e) { /* none */ }
+        if (key === this.netKey && Date.now() - this.netAt < 900000) return;
+        this.netKey = key; this.netAt = Date.now();
+        let out = '';
+        const sock = require('net').connect(ENGINE_SOCK);
+        sock.setTimeout(90000, () => sock.destroy());
+        sock.on('error', () => {});
+        sock.on('data', (d) => { out += d.toString('utf8'); });
+        sock.on('end', () => {
+            let r; try { r = JSON.parse(out.trim()); } catch (e) { return; }
+            if (!r.netdiag) return;
+            const when = new Date().toISOString();
+            try { this.api.home.save('netdiag-' + when.replace(/[:.]/g, '-') + '.json', { kind: 'netdiag', when, ifaces: key, out: r.netdiag }); this.api.kick(); } catch (e) { this.log.warn('netdiag save: ' + e); }
+        });
+        sock.end(JSON.stringify({ netdiag: true }) + '\n');
     }
 
     handle(req, res, u) {
