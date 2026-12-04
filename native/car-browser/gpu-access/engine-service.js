@@ -6,7 +6,7 @@
  * Only through a local socket, /run/car-browser-engine/engine.sock (no network port). The app streams to it what the
  * server sent (PUT :8774/web/engine with a signature): one JSON line { manifest, sig }, then the .tar.gz, then it
  * half-closes. The manifest { app: "car_browser-engine", version, sha256, size } must carry a valid signature by the
- * Car Browser OTA key (ota_key.pem beside this file) and match the archive's size and sha256, else nothing is
+ * Car Browser OTA key (ota_key.pub beside this file) and match the archive's size and sha256, else nothing is
  * installed. The archive holds one folder, engine/; it is unpacked beside the old engine and swapped in. Answers one
  * JSON line. GET-like: a connection that sends {"status":true} gets the installed version.
  */
@@ -19,7 +19,7 @@ const cp = require('child_process');
 const SOCK_DIR = '/run/car-browser-engine';
 const SOCK = path.join(SOCK_DIR, 'engine.sock');
 const ROOT = '/var/opt/public/car-browser-engine';
-const PUB = fs.readFileSync(path.join(__dirname, 'ota_key.pem'), 'utf8');
+const PUB = fs.readFileSync(path.join(__dirname, 'ota_key.pub'), 'utf8');
 const MAX = 600 * 1024 * 1024;
 let busy = false;
 
