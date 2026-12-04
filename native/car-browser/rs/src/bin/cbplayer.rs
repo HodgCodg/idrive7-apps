@@ -369,6 +369,7 @@ fn play(input: &str, frame_file: &str, start_ms: f64) -> Result<String, String> 
 }
 
 fn main() {
+    cbnative::no_core_dump();
     let a: Vec<String> = std::env::args().collect();
     if a.len() >= 4 && a[1] == "play" {
         let start = a.get(4).and_then(|v| v.parse().ok()).unwrap_or(0.0);

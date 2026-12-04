@@ -164,6 +164,7 @@ fn show(out: &mut FrameFile, jpeg: &[u8], scratch: &mut Vec<u8>) -> Result<(usiz
 }
 
 fn main() {
+    cbnative::no_core_dump();
     let a: Vec<String> = std::env::args().collect();
     let sep = a.iter().position(|x| x == "--");
     if a.len() < 8 || sep != Some(6) {

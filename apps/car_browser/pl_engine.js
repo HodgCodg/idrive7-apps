@@ -181,7 +181,8 @@ class Engine {
             const info = { ms: Date.now() - t0, gzBytes: this.s.bytes, files: un.files, bytes: un.bytes, version: this.s.version };
             this.log.info('engine installed: ' + JSON.stringify(info));
             done(null, info);
-            setTimeout(() => this.test('installed'), 2000);
+            // no automatic Chrome test: a crash there reset the whole head unit (2026-12-04); cbweb starts Chrome
+            // with a 1-byte core limit, so the crash handler is not woken
         });
         req.pipe(gz).pipe(un);
     }
@@ -202,7 +203,8 @@ class Engine {
             if (this.dir !== this.own) { try { rmrf(this.own); rmrf(this.own + '.new'); rmrf(this.own + '.old'); } catch (x) { /* ignore */ } }
             this.log.info('engine installed by the tool: ' + JSON.stringify(info));
             done(null, info);
-            setTimeout(() => this.test('installed'), 2000);
+            // no automatic Chrome test: a crash there reset the whole head unit (2026-12-04); cbweb starts Chrome
+            // with a 1-byte core limit, so the crash handler is not woken
         };
         const sock = require('net').connect(ENGINE_SOCK);
         sock.on('error', (e) => end(e));
@@ -253,6 +255,9 @@ class Engine {
         if (this.s.testing || !this.s.installed) return this.s.test;
         const rep = { kind: 'car-browser-engine', why, when: new Date().toISOString(), version: this.s.version, payload: this.api.payloadInfo(), pool: pool(), pages: [] };
         if (this.busy()) rep.skipped = 'a video is playing';
+        // full Chrome: its screenshot mode never makes a picture, and this starts Chrome straight from Node (no 1-byte
+        // core limit): a crash here reset the head unit. Full engines are only ever started by cbweb.
+        else if (/-full$/.test(this.s.version || '')) rep.skipped = 'full Chrome is tested through the Web tab (cbweb), not here';
         else if (rep.pool.roomMB !== undefined && rep.pool.roomMB < MIN_ROOM_MB) rep.skipped = 'memory pool has ' + rep.pool.roomMB + ' MB room (< ' + MIN_ROOM_MB + ')';
         if (!rep.skipped) {
             this.s.testing = true; this.api.kick();

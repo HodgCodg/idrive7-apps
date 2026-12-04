@@ -11,7 +11,7 @@ docker run --rm -u "$(id -u):$(id -g)" -v "$PWD":/w -w /w cbbuild:ff sh -c '
   for f in src/*.c; do
     n=$(basename "$f" .c)
     libs=$(sed -n "s#^// LIBS: \([^(]*\).*#\1#p" "$f")
-    gcc -O2 -Wall -Wextra -march=x86-64 -msse4.2 -mtune=silvermont -fstack-protector-strong -D_FORTIFY_SOURCE=2 -s "$f" -o "out/bin/$n" \
+    gcc -include src/inc/nocore.h -O2 -Wall -Wextra -march=x86-64 -msse4.2 -mtune=silvermont -fstack-protector-strong -D_FORTIFY_SOURCE=2 -s "$f" -o "out/bin/$n" \
         -Wl,--dynamic-linker=/lib/ld-linux-x86-64.so.2 $libs -ldl -lpthread
   done'
 # the Rust programs (cbplayer, cbweb): cargo-zigbuild against glibc 2.27, FFmpeg linked statically from out/ff (Dockerfile.ffmpeg)
