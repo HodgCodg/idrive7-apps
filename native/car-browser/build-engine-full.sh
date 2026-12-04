@@ -38,6 +38,13 @@ cat > out/engine.new/fonts.conf <<'X'
 <alias><family>monospace</family><prefer><family>DejaVu Sans Mono</family></prefer></alias></fontconfig>
 X
 patchelf --set-interpreter /lib/ld-linux-x86-64.so.2 --force-rpath --set-rpath '$ORIGIN/lib' out/engine.new/chrome-headless-shell
+# every other program Chrome starts (chrome_crashpad_handler: Chrome aborts at start without it) needs the car's
+# loader too: the car has /lib/ld-linux-x86-64.so.2 only, no /lib64
+for f in out/engine.new/*; do
+  [ -f "$f" ] && [ -x "$f" ] && i=$(patchelf --print-interpreter "$f" 2>/dev/null) && [ "$i" != /lib/ld-linux-x86-64.so.2 ] && \
+    patchelf --set-interpreter /lib/ld-linux-x86-64.so.2 --force-rpath --set-rpath '$ORIGIN/lib' "$f" && echo "loader fixed: $f"
+done
+for f in out/engine.new/*; do i=$(patchelf --print-interpreter "$f" 2>/dev/null) && [ "$i" != /lib/ld-linux-x86-64.so.2 ] && { echo "still $i: $f"; exit 1; }; done
 echo "$V-full" > out/engine.new/VERSION
 rm -rf out/engine.headless && { [ -d out/engine ] && mv out/engine out/engine.headless || true; }
 mv out/engine.new out/engine
