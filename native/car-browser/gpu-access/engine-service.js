@@ -23,7 +23,13 @@ const PUB = fs.readFileSync(path.join(__dirname, 'ota_key.pub'), 'utf8');
 const MAX = 600 * 1024 * 1024;
 let busy = false;
 
-function log(m) { process.stdout.write('car-browser-engine: ' + m + '\n'); }
+const LOG = '/run/car-browser-engine/log';   // the app can read this (it cannot read the journal)
+function log(m) {
+    const line = new Date().toISOString() + ' car-browser-engine: ' + m + '\n';
+    process.stdout.write(line);
+    try { fs.appendFileSync(LOG, line, { mode: 0o644 }); if (fs.statSync(LOG).size > 200000) fs.renameSync(LOG, LOG + '.1'); } catch (e) { /* ignore */ }
+}
+const IDLE_MS = 90000;   // an upload that sends nothing for this long is dropped, and the installer is free again
 function rmrf(p) { try { cp.execFileSync('/bin/rm', ['-rf', p]); } catch (e) { /* ignore */ } }
 function version() {
     try { return fs.readFileSync(path.join(ROOT, 'engine', 'VERSION'), 'utf8').trim(); } catch (e) { return null; }
@@ -39,7 +45,10 @@ function serve(c) {
         if (m) busy = false;
         answer({ ok: false, error: String(e && e.message || e) });   // the rest of the upload is read and dropped
     };
+    let logged = 0;
+    c.setTimeout(IDLE_MS, () => { if (!done) fail('nothing received for ' + IDLE_MS / 1000 + ' s (' + got + ' bytes in)'); c.destroy(); });
     c.on('error', (e) => { if (!done) fail(e); });
+    c.on('close', () => { if (!done && m) fail('connection closed after ' + got + ' bytes'); });
     c.on('data', (d) => {
         if (done) return;
         if (!head) {
@@ -69,6 +78,7 @@ function serve(c) {
         got += d.length;
         if (got > m.size) return fail('more bytes than the manifest says');
         hash.update(d);
+        if (got - logged >= 20 * 1048576) { logged = got; log('received ' + (got / 1048576).toFixed(0) + ' MB'); }
         if (!out.write(d)) { c.pause(); out.once('drain', () => c.resume()); }
     });
     c.on('end', () => {
