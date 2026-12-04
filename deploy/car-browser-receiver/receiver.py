@@ -96,6 +96,14 @@ def sync_payload():
         spec = importlib.util.spec_from_file_location('ota_push', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ota-push.py'))
         op = importlib.util.module_from_spec(spec); spec.loader.exec_module(op)
         state = json.loads(get('/cb/ota/state'))
+        # an update restarts the app: never in the middle of an engine upload (it cut a 192 MB send short)
+        try:
+            eng = json.loads(urllib.request.urlopen(CAR.replace(':8773', ':8774') + '/web/engine', timeout=TIMEOUT).read())
+            if eng.get('installing'):
+                log('auto-update waits: the car is installing a web engine')
+                return
+        except (OSError, ValueError):
+            pass
         _, text, _ = op.build()
         want = json.loads(text)['content']
         have = (state.get('info') or {}).get('content')
