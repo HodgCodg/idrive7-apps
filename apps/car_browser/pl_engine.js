@@ -120,7 +120,13 @@ class Engine {
         this.dir = fs.existsSync(path.join(ROOT_ENGINE, 'chrome-headless-shell')) ? ROOT_ENGINE : this.own;
         try { this.s.version = fs.readFileSync(path.join(this.dir, 'VERSION'), 'utf8').trim(); this.s.installed = fs.existsSync(path.join(this.dir, 'chrome-headless-shell')); } catch (e) { this.s.installed = false; this.s.version = null; }
     }
-    state() { return Object.assign({ pool: pool(), rootInstaller: fs.existsSync(ENGINE_SOCK), dir: this.dir }, this.s); }
+    state() {
+        // the root installer's own view (its log, what it has written): to see which side stops an upload
+        const root = {};
+        try { const t = fs.readFileSync('/run/car-browser-engine/log', 'utf8'); root.log = t.slice(-1500).split('\n').filter(Boolean).slice(-10); } catch (e) { root.log = String(e.code || e); }
+        try { root.incoming = fs.statSync('/var/opt/public/car-browser-engine/incoming.tar.gz').size; } catch (e) { root.incoming = null; }
+        return Object.assign({ pool: pool(), rootInstaller: fs.existsSync(ENGINE_SOCK), dir: this.dir, root }, this.s);
+    }
     /** how to run Chrome live (pl_web.js): the same switches as the test, plus a normal browser ID (Google sends
      *  "HeadlessChrome" to a robot check) */
     chrome() {
