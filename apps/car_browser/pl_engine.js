@@ -271,6 +271,17 @@ class Engine {
 
     handle(req, res, u) {
         const send = (code, o) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
+        if (u.pathname === '/web/netdiag') {   // the tool's read-only network check (car-browser-gpu 1.1.3+), run as root
+            if (!fs.existsSync(ENGINE_SOCK)) return send(503, { error: 'the car-browser-gpu tool is not installed' });
+            let out = '';
+            const sock = require('net').connect(ENGINE_SOCK);
+            sock.setTimeout(90000, () => sock.destroy(new Error('timeout')));
+            sock.on('data', (d) => { out += d.toString('utf8'); });
+            sock.on('error', (e) => send(500, { error: e.message }));
+            sock.on('end', () => { let r; try { r = JSON.parse(out.trim()); } catch (e) { return send(500, { error: 'bad answer', out: out.slice(0, 500) }); } send(r.netdiag ? 200 : 501, r.netdiag ? r : { error: 'this tool version has no network check (1.1.3+)', answer: r }); });
+            sock.end(JSON.stringify({ netdiag: true }) + '\n');
+            return;
+        }
         if (u.pathname === '/web/engine' && req.method === 'PUT') {
             if (this.s.installing) { send(409, { error: 'already installing' }); return req.destroy(); }   // cut it: reading it would pull it all over the car's data
             return this.install(req, (e, info) => send(e ? 500 : 200, e ? { error: e.message } : Object.assign({ ok: true }, info)));

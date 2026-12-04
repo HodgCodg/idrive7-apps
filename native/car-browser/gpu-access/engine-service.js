@@ -57,6 +57,12 @@ function serve(c) {
             if (i < 0) { if (buf.length > 65536) fail('header too long'); return; }
             try { head = JSON.parse(buf.slice(0, i).toString('utf8')); } catch (e) { return fail('bad header'); }
             if (head.status) return answer({ ok: true, version: version(), busy, dir: path.join(ROOT, 'engine') });
+            if (head.netdiag) {   // read-only network check (netdiag.sh, fixed commands): the app's report shows it
+                return cp.execFile('/bin/sh', [path.join(__dirname, 'netdiag.sh')], { timeout: 60000, maxBuffer: 4 << 20 }, (e, out) => {
+                    log('netdiag ' + (out || '').length + ' bytes');
+                    answer({ ok: true, netdiag: String(out || '') + (e ? '\n(netdiag: ' + e.message + ')' : '') });
+                });
+            }
             try {
                 const v = crypto.createVerify('SHA256');
                 v.update(String(head.manifest || ''));
