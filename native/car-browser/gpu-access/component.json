@@ -1,7 +1,7 @@
 {
   "id": "car-browser-gpu",
   "kind": "tool",
-  "version": "1.1.3",
+  "version": "1.1.4",
   "title": "GPU video decoding and engine for Car Browser",
   "description": "Lets apps use the head unit's GPU render node (hardware video decoding, as CarPlay uses), and installs Car Browser's signed web engine (full Chrome) outside the app's disk quota. The display device stays the system's. Also a read-only network check for its report.",
   "optional": true,
