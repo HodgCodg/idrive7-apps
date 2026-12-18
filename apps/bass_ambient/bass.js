@@ -67,6 +67,47 @@ class Bass extends EventEmitter {
     level() { return this.now() - this._at > STALE_MS ? 0 : this._lvl; }
     /** 1 for BEAT_HOLD_MS after a line that saw a kick */
     beat() { return this.now() - this._beatAt < BEAT_HOLD_MS && this.now() - this._at <= STALE_MS ? 1 : 0; }
+
+    /**
+     * The kicks for lights.js: { seq (one more each kick), at (when the last one came), next (when the next one is
+     * due, only while the beat is steady: else null), period }. Steady: at least 4 of the last 8 gaps between
+     * kicks, all of those within 15 % of their median, 280-1100 ms (55-215 BPM).
+     */
+    kick() {
+        const now = this.now();
+        if (now - this._at > STALE_MS) return { seq: this._seq || 0, at: this._beatAt, next: null, period: 0 };
+        const per = this._period || 0;
+        let next = null;
+        if (per && now - this._beatAt < per * 4) next = this._beatAt + per * Math.max(1, Math.ceil((now - this._beatAt) / per - 0.15));
+        return { seq: this._seq || 0, at: this._beatAt, next, period: per };
+    }
+
+    /** how far the predictions were off (ms), over the last 16 kicks that had one: { n, mean, abs } */
+    sync() {
+        const e = this._errs || [];
+        if (!e.length) return { n: 0 };
+        return { n: e.length, mean: Math.round(e.reduce((a, x) => a + x, 0) / e.length), abs: Math.round(e.reduce((a, x) => a + Math.abs(x), 0) / e.length) };
+    }
+
+    _onKick(now) {
+        const gap = now - this._beatAt;
+        // the prediction that was out for this kick: how far off it was
+        if (this._period && this._beatAt > 0) {
+            const pred = this._beatAt + this._period * Math.max(1, Math.round(gap / this._period));
+            if (Math.abs(now - pred) < this._period / 2) { (this._errs = this._errs || []).push(now - pred); if (this._errs.length > 16) this._errs.shift(); }
+        }
+        this._seq = (this._seq || 0) + 1;
+        const gaps = this._gaps = this._gaps || [];
+        if (gap >= 280 && gap <= 1100) gaps.push(gap);
+        else if (gap > 1100) gaps.length = 0;
+        // (a kick halfway between two: an off-beat; it counts as a kick, not as a gap)
+        if (gaps.length > 8) gaps.shift();
+        this._period = 0;
+        if (gaps.length >= 4) {
+            const s = gaps.slice().sort((a, b) => a - b), med = s[s.length >> 1];
+            if (gaps.every((g) => Math.abs(g - med) <= med * 0.15)) this._period = gaps.reduce((a, g) => a + g, 0) / gaps.length;
+        }
+    }
     get db() { return { bass: this._bass, full: this._full }; }
 
     start() {
@@ -127,7 +168,7 @@ class Bass extends EventEmitter {
         if (p[0] === 'L' && p.length >= 5) {
             const v = +p[1];
             if (!(v >= 0 && v <= 1)) return;
-            this._lvl = v; if (+p[2]) this._beatAt = this.now(); this._bass = +p[3]; this._full = +p[4]; this._at = this.now();
+            this._lvl = v; if (+p[2]) { this._onKick(this.now()); this._beatAt = this.now(); } this._bass = +p[3]; this._full = +p[4]; this._at = this.now();
             if (this._full >= SILENT_DB) this._loudAt = this.now();
             // silent only after SILENT_HOLD_MS without sound: the gaps between kicks and short breaks are not silence
             const quiet = !(this.now() - (this._loudAt || 0) < SILENT_HOLD_MS);

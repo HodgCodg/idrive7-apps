@@ -28,6 +28,13 @@ The tap sends `L <level> <kick> <bass dB> <full dB>` every 20 ms and `M shm <buf
 `M none`) every second on `/run/bass-tap/level.sock`, and takes `SCAN`, `USE <buffer>`, `PREFER <name part>`,
 `AUTO`, `PCM`. From the server: `ba.py tap SCAN` lists every buffer it can read, its layout and loudness.
 
+In sync: in Bass every light has one color at a moment (the glow color, brighter with the bass; the kick color
+on a kick), so each update is one write per bus (NAD 0). Each write is worked out when it starts (not a frame
+earlier), the buses take turns, and each kick goes once to each bus. When the beat is steady (bass.js `kick()`),
+the write that will land within half a write of the next kick shows it ahead of time, so the light changes on the
+beat instead of a write after it. `POST /ba/sync?predict=0|1&offset=ms` switches that and nudges it;
+`POST /ba/bench` (bench.js) times the car's write path. Status shows `writeMs`, `kicks` and `bass.sync`.
+
 Limits: one light write takes ~200 ms and the whole cabin is 2 writes, so the lights follow the bass about 2-5 times
 a second, not every drum hit. Speed sets how dark it goes between hits (Slow 35 %, Normal 15 %, Fast 4 %). On a kick
 the upper lights flash the lower color.

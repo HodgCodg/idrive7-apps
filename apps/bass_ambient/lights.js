@@ -76,6 +76,12 @@ class Lights extends EventEmitter {
 
     get rate() { const t = this.now(); this._times = this._times.filter((x) => t - x < 3000); return this._times.length / 3; }
     /** Whole frames a second (every light on the same moment of a moving scene). */
+    /** the last 50 writes' times (ms): { n, mean, min, p50, p90, max } */
+    get writeMs() {
+        const t = (this._took || []).slice().sort((a, b) => a - b);
+        if (!t.length) return { n: 0 };
+        return { n: t.length, mean: Math.round(t.reduce((a, x) => a + x, 0) / t.length), min: t[0], p50: t[t.length >> 1], p90: t[Math.floor(t.length * 0.9)], max: t[t.length - 1] };
+    }
     get fps() { const t = this.now(); this._frames = this._frames.filter((x) => t - x < 5000); return this._frames.length / 5; }
 
     /**
@@ -230,7 +236,7 @@ class Lights extends EventEmitter {
     }
 
     /** What a light shows now. */
-    at(light, scene, t) {
+    at(light, scene, t, ctx) {
         const now = this.now();
         if (this.carOwns(light)) return null;
         if (this._flash && now < this._flash.until) return { rgb: this._flash.rgb, bright: 100 };
@@ -240,7 +246,7 @@ class Lights extends EventEmitter {
         if (ov) { const v = ov.at(now - ov.t0, !!this._phase); return { rgb: v.rgb, bright: Math.round(v.bright * (this._dim || 1)) }; }
         const sc = scene || this.scene;
         if (!sc) return null;
-        const v = S.lightAt(sc, light, t == null ? now - this.t0 : t);
+        const v = S.lightAt(sc, light, t == null ? now - this.t0 : t, ctx);
         return { rgb: v.rgb, bright: Math.round(v.bright * this._dim) };
     }
 
@@ -343,7 +349,44 @@ class Lights extends EventEmitter {
      * the color of the same moment (the frame's), front to back; then the next frame from the time it is then. Lights
      * that show that color already (and are not due for their renewal) are skipped.
      */
+    /**
+     * A live scene (bass): every write worked out at the moment it starts, the buses in turn, one write each (NAD 0:
+     * the scene has one color for every light at a moment). A kick (kickSrc: bass.js kick()) goes once on each bus,
+     * the first write after it, or ahead of it: a write that lands (its time this.latency from now, + this.offset)
+     * within half a write of the predicted next kick shows it, so the lights change on the beat, not ~a write after.
+     * -> a write, null (nothing due now), or undefined (not a live scene now: the frame by frame way).
+     */
+    _nextLive(now) {
+        const nb = BUSES.length;
+        if (!this.scene || this.scene.kind !== 'bass' || (this._flash && now < this._flash.until + 50) || (this._overs && this._overs.size)) return undefined;
+        const k = this.kickSrc ? this.kickSrc() : null;
+        this._kickSeen = this._kickSeen || {}; this._predSeen = this._predSeen || {};
+        for (let i = 0; i < nb; i++) {
+            const bus = ((this._busTurn || 0) + i) % nb;
+            const all = this.lights.filter((l) => l.bus === bus);
+            if (!all.length) continue;
+            let kick = null;
+            if (k && k.seq > (this._kickSeen[bus] || 0) && now - k.at < 350) kick = { seq: k.seq };
+            else if (k && k.next && this.predict !== false) {
+                const land = now + (this.latency || 270) + (this.offset || 0), half = (this.latency || 270) / 2;
+                if (Math.abs(land - k.next) <= half && this._predSeen[bus] !== k.next) kick = { seq: k.seq + 1, pred: k.next };
+            }
+            const ctx = { kick: !!kick };
+            const wants = all.map((l) => this.at(l, null, now - this.t0, ctx));
+            if (wants.some((w) => !w) || !wants.every((w) => same(w, wants[0]))) return undefined;
+            const w0 = wants[0];
+            const due = all.some((l) => { const had = this._last.get(l); return !same(w0, had) || now - had.at > MOVE_RENEW_MS; });
+            if (!due) continue;
+            this._busTurn = (bus + 1) % nb;
+            if (this._busTurn === 0) this._frames.push(now);
+            return { lights: all, want: w0, hold: MOVE_HOLD_S, frame: writeFrame(bus, ALL, w0.rgb, w0.bright, MOVE_HOLD_S), kick, bus };
+        }
+        return null;
+    }
+
     _next() {
+        const live = this._nextLive(this.now());
+        if (live !== undefined && !this._release.length) return live;
         if (this._release.length) {
             const r = this._release.shift();
             return r.light ? { r, lights: [r.light], frame: releaseFrame(r.light.bus, r.light.nad), off: true }
@@ -462,8 +505,14 @@ class Lights extends EventEmitter {
                 }
                 let reply = null;
                 // one write at a time (the gateway takes no second); a busy gateway is asked again soon, not after 1 s
+                const t0 = this.now();
                 try { reply = await this.diag.physical(this.bdc, 0x2e, w.frame, 1500, echo(0x2e, w.frame), { retryBaseMs: 20, maxRetries: 10 }); } catch (e) { this.error = String(e && e.message || e); }
                 if (reply && reply[0] === 0x6e) {
+                    // how long a write takes, smoothed (the kick prediction aims by it)
+                    const took = this.now() - t0;
+                    this.latency = this.latency ? this.latency + 0.2 * (took - this.latency) : took;
+                    (this._took = this._took || []).push(took); if (this._took.length > 50) this._took.shift();
+                    if (w.kick) { this._kickSeen[w.bus] = Math.max(this._kickSeen[w.bus] || 0, w.kick.seq); if (w.kick.pred) { this._predSeen[w.bus] = w.kick.pred; this.predicted = (this.predicted || 0) + 1; } else this.reacted = (this.reacted || 0) + 1; }
                     this._fails = 0; this.writes++; this._times.push(this.now());
                     // (a bus given back: once more later; one not taken is not)
                     if (w.off && w.r.bus !== undefined && !w.r.again && this._gave.indexOf(w.r.bus) < 0) this._gave.push(w.r.bus);

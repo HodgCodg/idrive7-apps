@@ -10,9 +10,11 @@
  *   wave       a band of color rolling from one side of the cabin to the other (bus by bus)
  *   welcome    a sweep of the color from the dash to the rear, once (then solid)
  *   pulse      red for 1.5 s, then the color (Sport)
- *   bass       brighter with the bass of what is playing (bass.js, setBass), each light in its own color; on a
- *              kick the upper lights flash the lower color. A write takes ~200 ms (lights.js), so it follows the
- *              bass two to five times a second, not every drum hit.
+ *   bass       the whole cabin in the upper (glow) color, brighter with the bass of what is playing (bass.js,
+ *              setBass); on a kick the whole cabin flashes the lower (kick) color. One color for every light at a
+ *              moment, so each update is one write per bus (lights.js: a write takes ~270 ms). Which write shows a
+ *              kick is lights.js's choice (ctx.kick): each kick once on each bus, or ahead of it when the beat is
+ *              steady (bass.js predicts it), so it lands on the beat.
  * speed: 1 slow, 2 normal, 3 fast.
  */
 const KINDS = ['solid', 'breathing', 'rainbow', 'fade', 'wave', 'bass'];
@@ -61,8 +63,8 @@ function setBass(fn) { bassOf = typeof fn === 'function' ? fn : null; }
 // the dimmest the lights go between hits, by speed (Slow keeps more light, Fast is all or nothing)
 const BASS_FLOOR = { 1: 0.35, 2: 0.15, 3: 0.04 };
 
-/** What a light shows: the scene, the light ({ part, name, y }), t ms since the scene started. */
-function lightAt(scene, light, t) {
+/** What a light shows: the scene, the light ({ part, name, y }), t ms since the scene started; ctx (bass): { kick }. */
+function lightAt(scene, light, t, ctx) {
     const own = scene[partOf(light) === 'upper' ? 'upper' : 'lower'] || scene.upper;
     const base = scene.upper, k = PERIOD[scene.speed] || 1;
     switch (scene.kind) {
@@ -92,8 +94,9 @@ function lightAt(scene, light, t) {
     case 'bass': {
         const b = (bassOf && bassOf()) || { level: 0, beat: 0 }, lv = Math.max(0, Math.min(1, +b.level || 0));
         const floor = BASS_FLOOR[scene.speed] != null ? BASS_FLOOR[scene.speed] : BASS_FLOOR[2];
-        const rgb = b.beat && partOf(light) === 'upper' && scene.lower ? scene.lower.rgb : own.rgb;
-        return { rgb, bright: Math.round(own.bright * (floor + (1 - floor) * lv)) };
+        const kick = ctx && ctx.kick !== undefined ? !!ctx.kick : !!b.beat;
+        if (kick) return { rgb: (scene.lower || base).rgb, bright: Math.max(base.bright, (scene.lower || base).bright) };
+        return { rgb: base.rgb, bright: Math.round(base.bright * (floor + (1 - floor) * lv)) };
     }
     case 'pulse': {
         // one long red: the lights are written one after the other, quick flashes would never reach them all

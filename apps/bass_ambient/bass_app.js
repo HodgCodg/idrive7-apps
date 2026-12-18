@@ -299,6 +299,7 @@ async function background(bg) {
     // lights show it and someone is in the car; otherwise our route is taken away and the tap lets go of the port
     const bass = new Bass({ signals, log });
     S.setBass(() => ({ level: bass.level(), beat: bass.beat() }));
+    lights.kickSrc = () => bass.kick();
     setInterval(() => {
         const want = !!(lights.scene && lights.scene.kind === 'bass') && lights.state === 'ours' && !control._away && !panicked;
         if (want && !bass._run) bass.start();
@@ -515,7 +516,7 @@ mgu.run({
         /*
          * Music: the Bass light show. On / off (off: the animation from before), what it hears now as a meter with the
          * kicks, the style (how dark between hits: the look's speed) and its two colors: the glow (the upper lights)
-         * and the kick (the lower lights, and the upper ones flash it on a kick).
+         * and the kick (the whole cabin flashes it on a kick: one write per bus, so it keeps up).
          */
         const MUSIC_STATES = {
             off: ['Off', 'Turn on: the lights pulse with the music.'],
@@ -578,7 +579,7 @@ mgu.run({
             cv.text('Not while the car\'s own ambient color is on, the Strobe runs, or the car is locked.', 44, 492, 16, t.dim);
 
             G.panel(cv, t, 800, 44, 776, 468, 'Colors');
-            [['upper', 'Glow', 'Dash and door lines, brighter with the bass'], ['lower', 'Kick', 'Footwells and pockets; the lines flash it on a kick']].forEach(([k, n, d], r) => {
+            [['upper', 'Glow', 'Every light, brighter with the bass'], ['lower', 'Kick', 'Every light flashes it on a kick']].forEach(([k, n, d], r) => {
                 const y = 96 + r * 170, cur = l[k];
                 cv.text(n + ': ' + nearest(cur.rgb), 820, y + 20, 22, t.text, { font: 'bold' });
                 cv.text(d, 820, y + 44, 16, t.dim);

@@ -8,11 +8,14 @@
  *   POST /ba/look?kind=k[&speed=1..3]   put an animation on (as tapping it on the Animations page)
  *   POST /ba/off              the car's own color back
  *   POST /ba/test[?ms=8000]   every animation in turn for ms each, then the look from before back; GET /ba/test: results
+ *   POST /ba/bench[?n=16]     where a light write's time goes (bench.js); the lights' writing held meanwhile
+ *   POST /ba/sync?predict=0|1&offset=ms   Bass's kick timing: aim ahead of the beat or not, and a nudge (ms)
  * Localhost only. Node 8 syntax.
  */
 const http = require('http');
 const url = require('url');
 const S = require('./scenes');
+const { bench } = require('./bench');
 
 const PORT = 8779;
 const LOG_LINES = 200;
@@ -46,6 +49,8 @@ class Remote {
         return {
             state: L.state, error: L.error, blind: L.blind, writeFirst: L.writeFirst,
             writesPerSec: Math.round(L.rate * 10) / 10, framesPerSec: Math.round(L.fps * 10) / 10, writes: L.writes,
+            writeMs: L.writeMs, latency: Math.round(L.latency || 0), predict: L.predict !== false, offset: L.offset || 0,
+            kicks: { predicted: L.predicted || 0, reacted: L.reacted || 0 },
             found: L.lights.map((l) => ({ name: l.name, bus: l.bus, nad: l.nad, fault: !!l.fault, blind: !!l.blind })),
             now: L.scene ? L.lights.map((l) => { const x = L._last.get(l); return x ? { name: l.name, rgb: x.rgb, bright: x.bright, msAgo: Date.now() - x.at } : { name: l.name }; }) : null,
         };
@@ -58,7 +63,7 @@ class Remote {
             on: control.on(), look: control.look(), scene: lights.scene, away: !!control._away, panicked: !!this.o.panicked(),
             strobe: strobe ? strobe.running || null : null,
             lights: this.lightsNow(),
-            bass: { state: bass.state, why: bass.why, level: bass.level(), beat: bass.beat(), tap: bass.tap() },
+            bass: { state: bass.state, why: bass.why, level: bass.level(), beat: bass.beat(), tap: bass.tap(), kick: bass.kick(), sync: bass.sync() },
             test: this.test,
             log: this.o.lines.slice(-80),
         };
@@ -136,6 +141,19 @@ class Remote {
                     if (!(src > 0)) return send(res, 400, { error: 'source=<id>' });
                     this.o.bass.probe(src, ms).then((r) => send(res, 200, r), (e) => send(res, 500, { error: String(e) }));
                     return;
+                }
+                if (p === '/ba/bench' && post) {
+                    if (this._benching) return send(res, 409, { error: 'a bench is running' });
+                    this._benching = true;
+                    const n = Math.max(4, Math.min(60, Number(u.query.n) || 16));
+                    bench(this.o.lights, n, this.o.log).then((r) => { this._benching = false; send(res, 200, r); }, (e) => { this._benching = false; send(res, 500, { error: String(e) }); });
+                    return;
+                }
+                if (p === '/ba/sync' && post) {
+                    const L = this.o.lights;
+                    if (u.query.predict != null) L.predict = u.query.predict !== '0';
+                    if (u.query.offset != null) L.offset = Math.max(-400, Math.min(400, Number(u.query.offset) || 0));
+                    return send(res, 200, { predict: L.predict !== false, offset: L.offset || 0, latency: Math.round(L.latency || 0) });
                 }
                 if (p === '/ba/off') { this.o.control.carColor(); return send(res, 200, { ok: true }); }
                 if (p === '/ba/test') {

@@ -20,7 +20,8 @@ S.setBass(() => b);
 ok(S.KINDS.indexOf('bass') >= 0 && S.moves(scene) && S.NAMES.bass === 'Bass', 'bass is a moving kind with a name');
 ok(S.lightAt(scene, up, 0).bright === 15, 'silence: the floor (15% at Normal)');
 b = { level: 1, beat: 0 };
-ok(S.lightAt(scene, up, 0).bright === 100 && S.lightAt(scene, low, 0).bright === 80, 'full bass: each light its own brightness');
+ok(S.lightAt(scene, up, 0).bright === 100 && String(S.lightAt(scene, low, 0).rgb) === '0,0,255' && S.lightAt(scene, low, 0).bright === 100, 'full bass: every light the glow color, full');
+ok(String(S.lightAt(scene, up, 0, { kick: true }).rgb) === '255,0,0' && String(S.lightAt(scene, low, 0, { kick: false }).rgb) === '0,0,255', 'the kick as lights.js hands it in');
 b = { level: 0.5, beat: 1 };
 ok(String(S.lightAt(scene, up, 0).rgb) === '255,0,0' && String(S.lightAt(scene, low, 0).rgb) === '255,0,0', 'a kick: the upper lights take the lower color');
 b = { level: 0.5, beat: 0 };
@@ -191,6 +192,69 @@ function manager(o) {
     await b11.stop();
 
     srv.close(); try { fs.unlinkSync(sock); } catch (e) { /* gone */ }
+
+    // ---- in sync: the tempo, and the writes (one per bus, worked out when each starts, each kick once a bus)
+    let tnow = 0;
+    const bk = new Bass({ signals: manager({}).signals, log, sock: '/nonexistent', now: () => tnow });
+    for (const t of [0, 500, 1000, 1500, 2000]) { tnow = t; bk._at = t; bk._onKick(t); bk._beatAt = t; }
+    tnow = 2100; bk._at = 2100;
+    let kk = bk.kick();
+    ok(Math.abs(kk.period - 500) < 1 && kk.next === 2500 && kk.seq === 5, 'a steady 120 BPM: the next kick predicted (' + JSON.stringify(kk) + ')');
+    tnow = 2510; bk._at = 2510; bk._onKick(2510); bk._beatAt = 2510;
+    ok(bk.sync().n >= 1 && bk.sync().abs === 10, 'how far the prediction was off is kept (' + JSON.stringify(bk.sync()) + ')');
+    for (const t of [2700, 3400, 3500]) { tnow = t; bk._at = t; bk._onKick(t); bk._beatAt = t; }
+    tnow = 3550; bk._at = 3550;
+    ok(bk.kick().next === null, 'an unsteady beat: no prediction');
+
+    const { Lights } = require(path.join(A, 'lights'));
+    const L = require(path.join(A, 'lin'));
+    const BUS = [[0x0f, 0x0c], [0x15, 0x01, 0x05]];
+    const wrote = [];
+    const fdiag = { physical: async (target, sid, data) => {
+        await wait(30);
+        if (target !== L.BDC) return null;
+        const bus = data[0] === 0xda ? 0 : 1;
+        if (sid === 0x22) { const r = [0x62].concat(data); for (let i = 0; i < 26; i++) r.push.apply(r, BUS[bus][i] ? [BUS[bus][i], 0, 0, 0, 100, 0, 0, 0, 0, 0] : [0xff, 0xff, 0xff, 0xff, 0x7f, 3, 7, 7, 7, 7]); return r.concat([2]); }
+        wrote.push({ t: Date.now(), bus, nad: data[2], rgb: data.slice(5, 8).join() });
+        return [0x6e, data[0], data[1]];
+    } };
+    const li = new Lights({ diag: fdiag, log });
+    await li.find();
+    let ks = { seq: 0, at: -1e9, next: null, period: 0 };
+    li.kickSrc = () => ks;
+    let lvl = 0;
+    const lvTimer = setInterval(() => { lvl = (lvl + 0.13) % 1; }, 20);      // the bass moving: every write new
+    S.setBass(() => ({ level: lvl, beat: 0 }));
+    li.show(scene);
+    await wait(400);
+    ok(wrote.length >= 6 && wrote.every((w) => w.nad === 0), 'bass: one write a bus (NAD 0), never a light on its own (' + wrote.length + ')');
+    ok(wrote.slice(0, 6).every((w, i) => i === 0 || w.bus !== wrote[i - 1].bus), 'the buses in turn');
+    ok(li.writeMs.n >= 6 && li.writeMs.p50 >= 28 && li.latency >= 25, 'each write timed (' + JSON.stringify(li.writeMs) + ')');
+    wrote.length = 0;
+    ks = { seq: 1, at: Date.now(), next: null, period: 0 };
+    await wait(300);
+    const red = wrote.filter((w) => w.rgb === '254,0,0');
+    ok(red.length === 2 && red[0].bus !== red[1].bus && wrote.slice(0, 3).filter((w) => w.rgb === '254,0,0').length === 2, 'a kick: the next write of each bus flashes it, once (' + wrote.map((w) => w.bus + ':' + w.rgb).join(' ') + ')');
+    // predicted: the write that lands within half a write of the next kick shows it, ahead of the kick
+    wrote.length = 0;
+    li.latency = 30;
+    const due = Date.now() + 60;
+    ks = { seq: 1, at: Date.now() - 400, next: due, period: 500 };
+    await wait(120);
+    const prw = wrote.find((w) => w.rgb === '254,0,0');
+    ok(prw && Math.abs(prw.t - due) <= 30 && li.predicted >= 1, 'a predicted kick lands on it (' + (prw ? prw.t - due : 'none') + ' ms off)');
+    const before = wrote.filter((w) => w.rgb === '254,0,0').length;
+    ks = { seq: 2, at: Date.now(), next: null, period: 500 };
+    await wait(200);
+    const flashedBus = prw ? prw.bus : -1;
+    ok(wrote.filter((w) => w.rgb === '254,0,0' && w.bus === flashedBus).length === wrote.filter((w) => w.rgb === '254,0,0' && w.bus === flashedBus && w.t <= due + 40).length,
+        'the kick it predicted is not flashed again on that bus when it comes (' + before + ')');
+    li.predict = false; wrote.length = 0;
+    ks = { seq: 2, at: Date.now() - 400, next: Date.now() + 60, period: 500 };
+    await wait(150);
+    ok(!wrote.some((w) => w.rgb === '254,0,0'), 'predict off: only a kick that came is shown');
+    clearInterval(lvTimer);
+    li.stop && li.stop();
     console.log((fails ? 'FAILED ' + fails : 'ok') + ' (' + checks + ' checks)');
     process.exit(fails ? 1 : 0);
 })().catch((e) => { console.log('FAIL ' + (e && e.stack || e)); process.exit(1); });
