@@ -32,6 +32,7 @@ const SPEAKERS = [1, 1024];           // MainSink, MediaSink_Front
 const MEDIA_CLASS = 1;                // sourceClassID of entertainment sources (radio, CarPlay media, BT, USB ...)
 const ROUTE_EVERY_MS = 3000;          // what is playing, asked again this often while running
 const STALE_MS = 400;                 // no level line for this long: the level falls to 0
+const SILENT_HOLD_MS = 1500;          // that long below SILENT_DB before it says 'silent'
 const SILENT_DB = -70;                // full band below this: nothing is playing (or the route carries nothing)
 const RETRY_MS = 5000;                // the socket gone: tried again this often
 const BEAT_HOLD_MS = 250;             // a kick counts this long: a light write (~200 ms) must be able to see it
@@ -89,6 +90,7 @@ class Bass extends EventEmitter {
         let buf = '';
         const s = net.connect(this.sock);
         this._s = s;
+        this._tapMode = undefined; this._tapSrc = ''; this._connAt = this.now();
         s.setEncoding('utf8');
         s.on('data', (d) => {
             buf += d;
@@ -113,8 +115,19 @@ class Bass extends EventEmitter {
             const v = +p[1];
             if (!(v >= 0 && v <= 1)) return;
             this._lvl = v; if (+p[2]) this._beatAt = this.now(); this._bass = +p[3]; this._full = +p[4]; this._at = this.now();
+            if (this._full >= SILENT_DB) this._loudAt = this.now();
+            // silent only after SILENT_HOLD_MS without sound: the gaps between kicks and short breaks are not silence
+            const quiet = !(this.now() - (this._loudAt || 0) < SILENT_HOLD_MS);
+            if (this._tapMode === 'shm') { this._set(quiet ? 'silent' : 'live', ''); return; }
             if (this.state === 'refused' || this.state === 'no-music' || this.state === 'unshared') return;
-            if (this._ours) this._set(this._full < SILENT_DB ? 'silent' : 'live', '');
+            if (this._ours) this._set(quiet ? 'silent' : 'live', '');
+        } else if (p[0] === 'M') {
+            // bass-tap 0.2: how it hears. shm: straight from the router's buffers (any source, no route needed);
+            // pcm: the song-recognition sink (the route below); none: no buffer has sound
+            const was = this._tapMode;
+            this._tapMode = p[1]; this._tapSrc = p[2] || '';
+            if (was !== p[1]) this._route().catch((e) => this.log.warn('bass: route: ' + e));   // the first word, or a change
+            if (p[1] === 'none' && this._run) this._set('no-music', '');
         } else if (p[0] === 'E') {
             this._lvl = 0;
             this._set('error', p.slice(1).join(' ').slice(0, 120));
@@ -144,6 +157,13 @@ class Bass extends EventEmitter {
 
     async _route() {
         if (!this._run || this._busy) return;
+        // bass-tap 0.2 says how it hears within a second of connecting; 0.1 never says (then: the route)
+        if (this._tapMode === undefined && this._s && this.now() - this._connAt < 2500) return;
+        if (this._tapMode === 'shm' || this._tapMode === 'none') {
+            this._refused = null;
+            if (this._ours) { this._busy = true; try { await this._unroute(); } finally { this._busy = false; } }
+            return;
+        }
         this._busy = true;
         try {
             const now = await this._playing();
@@ -255,6 +275,23 @@ class Bass extends EventEmitter {
             this._probing = false;
             this.log.info('bass: probe ' + src + ': ' + JSON.stringify({ ok: r.ok, why: r.why, made: r.made, fullDb: r.fullDb }).slice(0, 200));
         }
+    }
+
+    /** where the tap hears the music: { mode: shm | pcm | none | undefined, src: the router's buffer } */
+    tap() { return { mode: this._tapMode, src: this._tapSrc }; }
+
+    /** remote.js /ba/tap: one command to bass-tap (SCAN, USE <buffer>, AUTO, PCM) on a connection of its own; its lines */
+    tapCommand(cmd, ms) {
+        return new Promise((resolve) => {
+            const lines = []; let buf = '';
+            const c = net.connect(this.sock);
+            const end = () => { try { c.destroy(); } catch (e) { /* ignore */ } resolve(lines); };
+            c.setEncoding('utf8');
+            c.on('connect', () => { if (cmd) c.write(cmd + '\n'); });
+            c.on('data', (d) => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 1); if (l[0] !== 'L' || lines.length < 400) lines.push(l); } });
+            c.on('error', (e) => { lines.push('error ' + (e.code || e)); end(); });
+            setTimeout(end, ms || 2000);
+        });
     }
 
     /** what the audio manager has now (remote.js /ba/audio) */

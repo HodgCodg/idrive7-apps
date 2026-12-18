@@ -9,6 +9,8 @@
   ba.py probe <source> [ms]    can that audio source reach the Bass tap? connects it to the song-recognition sink for
                                ms (default 4000), reports what the tap heard, ALWAYS disconnects (bass.js probe)
   ba.py audio                  the audio manager's connections, sources and sinks
+  ba.py tap [SCAN|AUTO|PCM|USE <buffer>]   a command to bass-tap 0.2 and what it answered (SCAN: every router
+                               buffer it can read, its layout and loudness); no command: its lines for 2.5 s
   ba.py push [--dry-run]       sign and send the app's code (the PUSHED branch, a clean worktree); runs from the next start
   ba.py rollback               the payload before (or the Store's) from the next start
 
@@ -146,6 +148,16 @@ def main():
     elif a[0] == 'probe':
         ms = int(a[2]) if len(a) > 2 else 4000
         print(json.dumps(call(car, '/ba/probe?source=%s&ms=%d' % (a[1], ms), 'POST', b'', timeout=ms / 1000 + 30), indent=1))
+    elif a[0] == 'tap':
+        import urllib.parse
+        r = call(car, '/ba/tap?ms=3000&cmd=' + urllib.parse.quote(' '.join(a[1:])), 'GET', None, timeout=20)
+        lines = r['lines']
+        lv = [l.split() for l in lines if l.startswith('L ')]
+        for l in lines:
+            if not l.startswith('L '):
+                print(l)
+        if lv:
+            print('%d level lines: level max %s, kicks %d, full dB median %s' % (len(lv), max(x[1] for x in lv), sum(int(x[2]) for x in lv), sorted(float(x[4]) for x in lv)[len(lv) // 2]))
     elif a[0] == 'audio':
         print(json.dumps(call(car, '/ba/audio'), indent=1))
     elif a[0] == 'push':

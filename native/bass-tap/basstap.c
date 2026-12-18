@@ -5,9 +5,20 @@
  * levels), then gives up root for good: uid nobody (65534), group mgu_alsa (the SmartXbar's shared memory group).
  * It never opens audio as root: a SmartXbar lock made by root leaves CarPlay silent.
  *
- * While at least one client is connected it captures smartx:FingerPrintSink_CF_48_STEREO (the song recognition
- * sink; the app routes the playing source there), S16LE 48 kHz stereo, and every 20 ms sends each client
+ * Two ways to hear the music, while at least one client is connected:
+ *  shm (0.2.0, first choice): the SmartXbar's own ring buffers in /dev/shm (<port>_ringbuffer, Intel's open source
+ *      SmartXbar / AVB-AudioModules: IasAudioRingBufferReal + the samples, one channel after another). They are
+ *      mapped READ-ONLY and only looked at: the write position is followed and the newest samples are copied; no
+ *      read position, lock or flag is ever touched, so the speakers, CarPlay and the router cannot notice. Every
+ *      readable 48 kHz playback buffer is watched; the loudest media one is used (hysteresis), so CarPlay, Bluetooth,
+ *      USB and the radio all work, without any route.
+ *  pcm (0.1.0, fallback when no buffer is readable): captures smartx:FingerPrintSink_CF_48_STEREO (the song
+ *      recognition sink; the app routes the playing source there; radio only on the car).
+ * Every 20 ms each client gets
  *     L <level 0..1> <beat 0|1> <bass dBFS> <full dBFS>\n
+ * and every second  M shm <buffer name> | M pcm <port> | M none.
+ * A client may send commands (one a line): SCAN (S lines: every buffer found, its layout and level), USE <name>
+ * (that buffer only), AUTO, PCM (the old capture only).
  * level: the bass envelope (two 2nd-order low passes at 150 Hz, fast attack, slower release) over a slowly falling
  * peak, so it fills 0..1 at any volume. beat: the envelope jumped clearly above its recent average.
  * A capture that cannot open or breaks sends "E <reason>" and is tried again every 2 s. With no client the port is
@@ -27,6 +38,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <dirent.h>
+#include <stdint.h>
+#include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
@@ -87,11 +101,12 @@ static void dsp_init(dsp *d) { memset(d, 0, sizeof *d); lp_init(&d->f1, 150); lp
 
 static double db(double rms) { return rms > 1e-9 ? 20 * log10(rms) : -120; }
 
-/* one 10 ms block of interleaved stereo in; bass and full-band RMS (0..1) out; the envelope moved on */
-static void dsp_block(dsp *d, const short *s, int frames, double *bass_rms, double *full_rms, int *beat) {
+/* one block of mono samples (-1..1) in; bass and full-band RMS (0..1) out; the envelope moved on */
+static void dsp_block(dsp *d, const double *s, int frames, double *bass_rms, double *full_rms, int *beat) {
     double sb = 0, sf = 0;
+    if (frames <= 0) { *bass_rms = *full_rms = 0; *beat = 0; return; }
     for (int i = 0; i < frames; i++) {
-        double m = (s[2 * i] + (double)s[2 * i + 1]) / 65536.0;
+        double m = s[i];
         double b = lp(&d->f2, lp(&d->f1, m));
         sb += b * b; sf += m * m;
     }
@@ -119,13 +134,141 @@ static void send_all(const char *line) {
     }
 }
 
+/* ---- the SmartXbar's ring buffers, read-only ---- */
+#define SHM_DIR_DEFAULT "/dev/shm"
+#define MAXB 96
+typedef struct {
+    char name[160];
+    ino_t ino;
+    const uint8_t *map; size_t size;
+    size_t hdr;                    /* offset of IasAudioRingBufferReal */
+    uint32_t P, N, C, fmt, ss;     /* period size, periods, channels, format (1 f32, 2 s16, 3 s32), bytes a sample */
+    size_t data;                   /* offset of the samples: channel c at data + c*N*P*ss */
+    uint32_t lastw; int primed;
+    double e;                      /* full-band energy, smoothed over ~1 s */
+    int stuck;                     /* ticks without the write position moving */
+    int media;                     /* a playback buffer a music source would be in (not a microphone / capture) */
+} rbuf;
+static rbuf bufs[MAXB];
+static int nbufs;
+static const char *shm_dir = SHM_DIR_DEFAULT;
+
+static inline uint32_t u32at(const uint8_t *m, size_t o) { uint32_t v; memcpy(&v, m + o, 4); return v; }
+static inline int64_t i64at(const uint8_t *m, size_t o) { int64_t v; memcpy(&v, m + o, 8); return v; }
+
+/* find the ring buffer's header by its values (the firmware's build may move it): period size, periods, channels,
+ * channels max, read and write offset, format, sample size, fill level, two bools, two atomic bools, then the
+ * offset pointer to the samples (boost offset_ptr: relative to its own address) */
+static int find_header(rbuf *b) {
+    const uint8_t *m = b->map;
+    for (size_t o = 0; o + 64 <= b->size; o += 4) {
+        uint32_t P = u32at(m, o), N = u32at(m, o + 4), C = u32at(m, o + 8), Cm = u32at(m, o + 12);
+        if (P < 16 || P > 8192 || N < 2 || N > 64 || C < 1 || C > 32 || Cm < C || Cm > 64) continue;
+        uint32_t tot = P * N, r = u32at(m, o + 16), w = u32at(m, o + 20), fmt = u32at(m, o + 24), ss = u32at(m, o + 28), lvl = u32at(m, o + 32);
+        if (tot > (1u << 20) || r >= tot || w >= tot || fmt < 1 || fmt > 3 || ss != (fmt == 2 ? 2u : 4u) || lvl > tot) continue;
+        if (m[o + 36] > 1 || m[o + 37] > 1 || m[o + 38] > 1 || m[o + 39] > 1) continue;
+        size_t need = (size_t)tot * C * ss;
+        for (size_t k = 40; k <= 64; k += 8) {
+            if ((o + k) % 8) continue;
+            int64_t v = i64at(m, o + k);
+            if (v == 1 || v == 0) continue;
+            int64_t d = (int64_t)(o + k) + v;
+            if (d < 0 || (uint64_t)d + need > b->size || (d % 16)) continue;
+            b->hdr = o; b->P = P; b->N = N; b->C = C; b->fmt = fmt; b->ss = ss; b->data = (size_t)d;
+            return 0;
+        }
+    }
+    return -1;
+}
+
+static void unmap_all(void) { for (int i = 0; i < nbufs; i++) munmap((void *)bufs[i].map, bufs[i].size); nbufs = 0; }
+
+/* every readable *_ringbuffer of a 48 kHz port with a header we understand */
+static void scan_bufs(void) {
+    unmap_all();
+    DIR *dir = opendir(shm_dir);
+    if (!dir) return;
+    struct dirent *de;
+    while ((de = readdir(dir)) && nbufs < MAXB) {
+        const char *n = de->d_name; size_t L = strlen(n);
+        if (L < 12 || strcmp(n + L - 11, "_ringbuffer") || !strstr(n, "_48_")) continue;
+        char path[400]; snprintf(path, sizeof path, "%s/%s", shm_dir, n);
+        int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);   /* never waits, never a link */
+        if (fd < 0) continue;
+        struct stat st;
+        if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size < 128 || st.st_size > (64 << 20)) { close(fd); continue; }
+        void *mp = mmap(NULL, st.st_size, PROT_READ, MAP_SHARED, fd, 0);   /* PROT_READ: nothing here can write to it */
+        close(fd);
+        if (mp == MAP_FAILED) continue;
+        rbuf *b = &bufs[nbufs]; memset(b, 0, sizeof *b);
+        snprintf(b->name, sizeof b->name, "%.*s", (int)(L - 11), n);
+        b->ino = st.st_ino; b->map = mp; b->size = st.st_size; b->e = 0;
+        if (find_header(b)) { munmap(mp, st.st_size); continue; }
+        /* a microphone or a capture (the router writes, a client reads) is not where music is played */
+        b->media = !(strstr(b->name, "SOURCE") || strstr(b->name, "MIC") || strstr(b->name, "Sink_") || (L > 13 && n[L - 13] == '_' && n[L - 12] == 'c'));
+        nbufs++;
+    }
+    closedir(dir);
+}
+
+/* the newest frames of one buffer since the last look, as mono (all channels averaged); returns the count */
+#define MAXF 4800
+static int read_new(rbuf *b, double *out) {
+    const uint8_t *m = b->map;
+    uint32_t tot = b->P * b->N;
+    uint32_t w = u32at(m, b->hdr + 20);           /* only ever read */
+    if (w >= tot) return 0;
+    if (!b->primed) { b->lastw = w; b->primed = 1; return 0; }
+    uint32_t n = (w + tot - b->lastw) % tot;
+    if (n == 0) { b->stuck++; return 0; }
+    b->stuck = 0;
+    if (n > MAXF) n = MAXF;
+    if (n > tot / 2) n = tot / 2;                 /* far behind: the newest half only */
+    uint32_t start = (w + tot - n) % tot;
+    for (uint32_t i = 0; i < n; i++) out[i] = 0;
+    for (uint32_t c = 0; c < b->C; c++) {
+        size_t base = b->data + (size_t)c * tot * b->ss;
+        for (uint32_t i = 0; i < n; i++) {
+            size_t at = base + (size_t)((start + i) % tot) * b->ss;
+            double v;
+            if (b->fmt == 2) { int16_t x; memcpy(&x, m + at, 2); v = x / 32768.0; }
+            else if (b->fmt == 3) { int32_t x; memcpy(&x, m + at, 4); v = x / 2147483648.0; }
+            else { float x; memcpy(&x, m + at, 4); v = (x == x && x < 8 && x > -8) ? x : 0; }
+            out[i] += v / b->C;
+        }
+    }
+    b->lastw = w;
+    return (int)n;
+}
+
+static int gone(rbuf *b) {   /* the router made the buffer again (a restart): look again */
+    char path[400]; struct stat st;
+    snprintf(path, sizeof path, "%s/%s_ringbuffer", shm_dir, b->name);
+    return stat(path, &st) || st.st_ino != b->ino;
+}
+
 static void drop_root(void) {
     if (geteuid() != 0) return;
     struct group *g = getgrnam("mgu_alsa");
     if (!g) { fprintf(stderr, "bass-tap: no group mgu_alsa\n"); exit(1); }
-    gid_t gid = g->gr_gid;
-    if (setgroups(1, &gid) || setgid(gid) || setuid(NOBODY)) { perror("bass-tap: drop root"); exit(1); }
+    gid_t gids[2] = { g->gr_gid, 0 }; int ng = 1;
+    struct group *av = getgrnam("mgu_avbs");                /* the AVB buffers to the amplifier: read only, too */
+    if (av) gids[ng++] = av->gr_gid;
+    if (setgroups(ng, gids) || setgid(gids[0]) || setuid(NOBODY)) { perror("bass-tap: drop root"); exit(1); }
     if (setuid(0) == 0) { fprintf(stderr, "bass-tap: still root\n"); exit(1); }
+}
+
+static void send_one(int c, const char *line) { send(c, line, strlen(line), MSG_DONTWAIT | MSG_NOSIGNAL); }
+
+static void scan_lines(int c) {
+    char l[400];
+    snprintf(l, sizeof l, "S found %d buffers in %s\n", nbufs, shm_dir); send_one(c, l);
+    for (int i = 0; i < nbufs; i++) {
+        rbuf *b = &bufs[i];
+        snprintf(l, sizeof l, "S %s per=%u n=%u ch=%u fmt=%u media=%d moving=%d db=%.1f\n", b->name, b->P, b->N, b->C, b->fmt, b->media,
+                 b->stuck < 50, b->e > 1e-12 ? 10 * log10(b->e) : -120.0);
+        send_one(c, l);
+    }
 }
 
 int main(void) {
@@ -134,6 +277,7 @@ int main(void) {
     signal(SIGPIPE, SIG_IGN);
     const char *path = getenv("BASS_TAP_SOCK") ? getenv("BASS_TAP_SOCK") : "/run/bass-tap/level.sock";
     const char *pcm_name = getenv("BASS_TAP_PCM") ? getenv("BASS_TAP_PCM") : "smartx:FingerPrintSink_CF_48_STEREO";
+    if (getenv("BASS_TAP_SHM_DIR")) shm_dir = getenv("BASS_TAP_SHM_DIR");
 
     if (geteuid() == 0) { mkdir("/run/bass-tap", 0755); }
     int ls = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
@@ -149,29 +293,106 @@ int main(void) {
     int alsa_ok = load_alsa(why, sizeof why) == 0;
     snd_pcm_t *pcm = NULL;
     dsp d; dsp_init(&d);
-    short buf[BLOCK * CH];
-    time_t retry_at = 0;
-    int blocks = 0;
+    short sbuf[BLOCK * CH];
+    static double mono[MAXF], tmp[MAXF];
+    time_t retry_at = 0, scanned_at = 0, mode_at = 0;
+    int blocks = 0, ticks = 0, cur = -1, forced = 0, want_pcm = 0, cand = -1, cand_ticks = 0;
+    char forced_name[256] = "";
     double bass_acc = 0, full_acc = 0; int beat_acc = 0;
-    fprintf(stderr, "bass-tap: listening on %s, capture %s\n", path, pcm_name);
+    fprintf(stderr, "bass-tap 0.2.0: listening on %s; buffers in %s, else capture %s\n", path, shm_dir, pcm_name);
 
     for (;;) {
-        /* new clients; with none, sleep in accept */
         struct pollfd pf = { .fd = ls, .events = POLLIN };
-        if (poll(&pf, 1, pcm ? 0 : 1000) > 0) {
+        if (poll(&pf, 1, nclients ? 0 : 1000) > 0) {
             int c = accept4(ls, NULL, NULL, SOCK_CLOEXEC);
             if (c >= 0) { if (nclients < MAXC) clients[nclients++] = c; else close(c); }
         }
-        /* a client that hung up */
+        /* commands, and clients that hung up */
         for (int i = 0; i < nclients;) {
-            char tmp[64];
-            ssize_t n = recv(clients[i], tmp, sizeof tmp, MSG_DONTWAIT);
-            if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) drop(i); else i++;
+            char cmd[256];
+            ssize_t n = recv(clients[i], cmd, sizeof cmd - 1, MSG_DONTWAIT);
+            if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) { drop(i); continue; }
+            if (n > 0) {
+                cmd[n] = 0;
+                char *nl = strchr(cmd, '\n'); if (nl) *nl = 0;
+                if (!strncmp(cmd, "SCAN", 4)) { scan_bufs(); scanned_at = time(NULL); cur = -1; usleep(300000);
+                    for (int t = 0; t < 30; t++) { for (int k = 0; k < nbufs; k++) { int f = read_new(&bufs[k], tmp); if (f > 0) { double e = 0; for (int j = 0; j < f; j++) e += tmp[j] * tmp[j]; bufs[k].e = e / f; } } usleep(10000); }
+                    scan_lines(clients[i]); }
+                else if (!strncmp(cmd, "USE ", 4)) { snprintf(forced_name, sizeof forced_name, "%s", cmd + 4); forced = 1; want_pcm = 0; cur = -1; send_one(clients[i], "OK\n"); }
+                else if (!strncmp(cmd, "AUTO", 4)) { forced = 0; want_pcm = 0; cur = -1; send_one(clients[i], "OK\n"); }
+                else if (!strncmp(cmd, "PCM", 3)) { want_pcm = 1; cur = -1; send_one(clients[i], "OK\n"); }
+            }
+            i++;
         }
         if (!nclients) {
             if (pcm) { p_close(pcm); pcm = NULL; fprintf(stderr, "bass-tap: no client, port closed\n"); }
+            if (nbufs) unmap_all();
+            cur = -1;
             continue;
         }
+
+        int frames = 0;
+        if (!want_pcm) {
+            if (!nbufs || time(NULL) - scanned_at >= 5) {
+                /* (again every 5 s: a source that started later, a buffer made again) */
+                int had = nbufs;
+                char curname[160] = ""; if (cur >= 0) snprintf(curname, sizeof curname, "%s", bufs[cur].name);
+                if (!had || (cur >= 0 && gone(&bufs[cur])) || time(NULL) - scanned_at >= 30) {
+                    scan_bufs(); cur = -1;
+                    for (int k = 0; k < nbufs; k++) if (curname[0] && !strcmp(bufs[k].name, curname)) cur = k;
+                }
+                scanned_at = time(NULL);
+            }
+            /* every buffer moved on; the loudest media one is listened to */
+            int best = -1;
+            for (int k = 0; k < nbufs; k++) {
+                rbuf *b = &bufs[k];
+                int f = read_new(b, k == cur ? mono : tmp);
+                double e = 0;
+                const double *src = k == cur ? mono : tmp;
+                for (int j = 0; j < f; j++) e += src[j] * src[j];
+                if (f > 0) b->e += 0.05 * (e / f - b->e);
+                else if (b->stuck > 25) b->e *= 0.9;
+                if (k == cur) frames = f;
+                if (forced) { if (!strcmp(b->name, forced_name)) best = k; continue; }
+                if (!b->media || b->stuck > 25) continue;
+                if (best < 0 || b->e > bufs[best].e) best = k;
+            }
+            if (best >= 0 && bufs[best].e < 1e-9 && !forced) best = cur;      /* all quiet: stay */
+            if (forced) { if (best != cur) { cur = best; dsp_init(&d); } }
+            else if (cur < 0 || best < 0) { if (best != cur) { cur = best; dsp_init(&d); } }
+            else if (best != cur) {
+                /* another one clearly louder (6 dB) for a second: switch */
+                if (cand != best) { cand = best; cand_ticks = 0; }
+                if (bufs[best].e > bufs[cur].e * 4 || bufs[cur].stuck > 50) { if (++cand_ticks > 100) { cur = best; dsp_init(&d); cand = -1; } }
+                else cand_ticks = 0;
+            }
+            if (cur >= 0 && frames > 0) {
+                double br, fr; int bt;
+                dsp_block(&d, mono, frames, &br, &fr, &bt);
+                bass_acc += br * br; full_acc += fr * fr; beat_acc |= bt; blocks++;
+            }
+            if (time(NULL) != mode_at) {
+                mode_at = time(NULL);
+                char l[240];
+                if (cur >= 0) snprintf(l, sizeof l, "M shm %s\n", bufs[cur].name);
+                else snprintf(l, sizeof l, "M none %d\n", nbufs);
+                send_all(l);
+            }
+            if (cur >= 0 || nbufs) {
+                if (++ticks >= SEND_EVERY) {   /* a line every 20 ms; level 0 while the buffer is still (paused, silent) */
+                    char l[96];
+                    double bb = blocks ? db(sqrt(bass_acc / blocks)) : -120, ff = blocks ? db(sqrt(full_acc / blocks)) : -120;
+                    snprintf(l, sizeof l, "L %.3f %d %.1f %.1f\n", blocks ? d.lvl : 0, beat_acc, bb, ff);
+                    send_all(l);
+                    ticks = 0; blocks = 0; bass_acc = full_acc = 0; beat_acc = 0;
+                }
+                usleep(10000);
+                continue;
+            }
+            /* nothing readable: the old capture */
+        }
+
         if (!alsa_ok) { char l[240]; snprintf(l, sizeof l, "E %s\n", why); send_all(l); sleep(2); continue; }
         if (!pcm) {
             if (time(NULL) < retry_at) { usleep(100000); continue; }
@@ -187,7 +408,8 @@ int main(void) {
             dsp_init(&d);
             fprintf(stderr, "bass-tap: capturing\n");
         }
-        long n = p_readi(pcm, buf, BLOCK);
+        if (time(NULL) != mode_at) { mode_at = time(NULL); char l[200]; snprintf(l, sizeof l, "M pcm %s\n", pcm_name); send_all(l); }
+        long n = p_readi(pcm, sbuf, BLOCK);
         if (n == -EAGAIN) { usleep(5000); continue; }
         if (n < 0) {
             int e = p_recover(pcm, (int)n, 1);
@@ -199,8 +421,9 @@ int main(void) {
             continue;
         }
         if (n == 0) continue;
+        for (long i = 0; i < n; i++) mono[i] = (sbuf[2 * i] + (double)sbuf[2 * i + 1]) / 65536.0;
         double br, fr; int bt;
-        dsp_block(&d, buf, (int)n, &br, &fr, &bt);
+        dsp_block(&d, mono, (int)n, &br, &fr, &bt);
         bass_acc += br * br; full_acc += fr * fr; beat_acc |= bt;
         if (++blocks >= SEND_EVERY) {
             char l[96];

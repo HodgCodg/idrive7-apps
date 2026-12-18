@@ -58,7 +58,7 @@ class Remote {
             on: control.on(), look: control.look(), scene: lights.scene, away: !!control._away, panicked: !!this.o.panicked(),
             strobe: strobe ? strobe.running || null : null,
             lights: this.lightsNow(),
-            bass: { state: bass.state, why: bass.why, level: bass.level(), beat: bass.beat() },
+            bass: { state: bass.state, why: bass.why, level: bass.level(), beat: bass.beat(), tap: bass.tap() },
             test: this.test,
             log: this.o.lines.slice(-80),
         };
@@ -117,6 +117,11 @@ class Remote {
                 const p = u.pathname, post = req.method === 'POST';
                 if (p === '/ba/status') return send(res, 200, this.status());
                 if (p === '/ba/test' && !post) return send(res, 200, this.test || {});
+                if (p === '/ba/tap') {
+                    const cmd = String(u.query.cmd || '').replace(/[^A-Za-z0-9_ .-]/g, '').slice(0, 200);
+                    this.o.bass.tapCommand(cmd, Math.max(500, Math.min(8000, Number(u.query.ms) || 2500))).then((l) => send(res, 200, { cmd, lines: l }));
+                    return;
+                }
                 if (p === '/ba/audio') { this.o.bass.audio().then((a) => send(res, 200, a), (e) => send(res, 500, { error: String(e) })); return; }
                 if (!post) return send(res, 404, { error: 'not found' });
                 if (p === '/ba/look') {

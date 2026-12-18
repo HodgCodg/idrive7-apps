@@ -58,7 +58,9 @@ function manager(o) {
     const sock = path.join(os.tmpdir(), 'bass-test-' + process.pid + '.sock');
     try { fs.unlinkSync(sock); } catch (e) { /* none */ }
     let client = null;
-    const srv = net.createServer((c) => { client = c; }).listen(sock);
+    let oldTool = false;   // bass-tap 0.1: never says how it hears
+    let hello = 'M pcm smartx:FingerPrintSink_CF_48_STEREO\n';   // 0.2: how it hears, at once
+    const srv = net.createServer((c) => { client = c; if (!oldTool) c.write(hello); }).listen(sock);
     await wait(50);
 
     // shares: CarPlay media (266) on the front sink gets a second route to 256
@@ -76,7 +78,11 @@ function manager(o) {
     ok(bass.level() === 0 && bass.beat() === 0, 'nothing for 400 ms: the level falls to 0');
     client.write('L 0.000 0 -90.0 -95.0\n');
     await wait(30);
-    ok(bass.state === 'silent', 'full band below -70 dB: silent');
+    ok(bass.state === 'live', 'a short gap below -70 dB: still live');
+    await wait(1550);
+    client.write('L 0.000 0 -90.0 -95.0\n');
+    await wait(30);
+    ok(bass.state === 'silent', 'full band below -70 dB for 1.5 s: silent');
     client.write('E open smartx:FingerPrintSink: Device busy\n');
     await wait(30);
     ok(bass.state === 'error' && /busy/.test(bass.why), 'an E line: error with the reason');
@@ -159,6 +165,30 @@ function manager(o) {
     await b5.stop();
     await wait(400);
     ok(!m5.st.conns.some((c) => c.sinkID === 256), 'its route taken away again');
+
+    // bass-tap 0.1 (no M line): routed after the 2.5 s it is given to say
+    oldTool = true;
+    const m10 = manager({});
+    const b10 = new Bass({ signals: m10.signals, log, sock });
+    b10.start();
+    await wait(1000);
+    ok(!m10.st.calls.some((c) => c[0] === 'connect'), 'old tool: no route in the first second');
+    await wait(3000);
+    ok(m10.st.conns.some((c) => c.sinkID === 256), 'old tool: routed after the wait');
+    await b10.stop();
+    oldTool = false;
+
+    // bass-tap 0.2 hearing the router's buffers (M shm): no route at all, levels straight to live
+    const m11 = manager({});
+    const b11 = new Bass({ signals: m11.signals, log, sock });
+    hello = 'M shm smartx_CarPlayMain_CF_48_STEREO_p\n';
+    b11.start();
+    await wait(300);
+    for (let i = 0; i < 10; i++) { client.write('L 0.800 1 -12.0 -10.0\n'); await wait(20); }
+    ok(b11.state === 'live' && b11.tap().mode === 'shm' && b11.level() > 0.5, 'shm: live from the level lines (' + b11.state + ')');
+    await wait(3500);
+    ok(!m11.st.calls.some((c) => c[0] === 'connect'), 'shm: never a route');
+    await b11.stop();
 
     srv.close(); try { fs.unlinkSync(sock); } catch (e) { /* gone */ }
     console.log((fails ? 'FAILED ' + fails : 'ok') + ' (' + checks + ' checks)');

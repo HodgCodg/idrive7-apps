@@ -531,6 +531,9 @@ mgu.run({
         const FRIENDLY = { CarPlayMedia: 'CarPlay', AndroidAutoMedia: 'Android Auto', ExternalDeviceBtA: 'Bluetooth', ExternalDeviceBtB: 'Bluetooth',
             ExternalDeviceUsbFrontA: 'USB', ExternalDeviceUsbFrontB: 'USB', ExternalDeviceUsbFrontASingle: 'USB', ExternalDeviceUsbFrontBSingle: 'USB' };
         const friendly = (n) => FRIENDLY[n] || n || 'this source';
+        // bass-tap 0.2: the router buffer it listens to, in words
+        const tapName = (b) => (/CarPlay/.test(b) ? 'CarPlay' : /AndroidAuto/.test(b) ? 'Android Auto' : /ExternalDeviceBt|BT/.test(b) ? 'Bluetooth'
+            : /Usb|USB/.test(b) ? 'USB' : /SDARS|FmDAB|Tuner|Radio/i.test(b) ? 'the radio' : /MediaSink|avb_/.test(b) ? 'the car\'s audio' : b.replace(/^(smartx|avb)_/, '').replace(/_CF_.*$/, ''));
         function drawMusic(cv, t) {
             const l = control.look(), on = control.on() && l.kind === 'bass';
             G.panel(cv, t, 24, 44, 760, 468, 'Bass light show');
@@ -553,6 +556,7 @@ mgu.run({
                 m = others.comfort ? ['Another ambient app is on', 'See the Color tab'] : lights.state === 'none' ? ['The car\'s lights did not answer', 'See the Color tab'] : ['Waiting for the car\'s lights...', ''];
                 warn = lights.state === 'none' || others.comfort;
             } else if (on && st === 'off') m = ['Starting...', ''];
+            else if (on && (st === 'live' || st === 'silent') && bass.tap().mode === 'shm') m = [m[0], m[1] || 'From ' + tapName(bass.tap().src)];
             cv.text(m[0], 404, 118, 26, st === 'live' && !warn ? t.accent : warn ? t.warn : t.text, { font: 'bold' });
             if (m[1]) cv.text(m[1], 404, 146, 18, t.dim);
             // the meter: the bass now, in the glow color; the kick dot in the kick color

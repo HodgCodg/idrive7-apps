@@ -45,6 +45,6 @@
       "mguHmi": ["ID7", "ID8"]
     },
     {"id": "car-browser-gpu", "path": "native/car-browser/gpu-access", "title": "GPU video decoding for apps", "description": "Lets apps use the head unit's GPU render node for hardware video decoding (as CarPlay does); Car Browser uses it. The display device stays the system's", "optional": true, "mguHmi": ["ID7"]},
-    {"id": "bass-tap", "path": "native/bass-tap", "title": "Bass tap", "description": "Hears the bass of the music for Bass Ambient (the song-recognition audio port, read only while its Bass animation runs)", "optional": true, "mguHmi": ["ID7"]}
+    {"id": "bass-tap", "path": "native/bass-tap", "title": "Bass tap", "description": "Hears the bass of the music for Bass Ambient: looks at the audio router's own buffers read-only (any source: CarPlay, Bluetooth, USB, radio), only while its Bass animation runs", "optional": true, "mguHmi": ["ID7"]}
   ]
 }
