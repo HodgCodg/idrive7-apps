@@ -37,7 +37,13 @@ const BUFFER_OF = { CarPlayMedia: 'CarPlayMain_CF_48', AndroidAutoMedia: 'Androi
 // router buffers whose header bass-tap's search does not find on this firmware: sent to it on each connection
 // ('LAYOUT <buffer> <header offset> <data offset> <period> <periods> <channels> <format 1 f32|2 s16|3 s32>'),
 // so a firmware difference is fixed over the air, without a new tool
-const LAYOUTS = [];
+// read off the car 2026-12-18 (DUMP): Intel's layout, but channels-max is 0, which bass-tap 0.2.1's search rejects
+const LAYOUTS = [
+    'smartx_CarPlayMain_CF_48_STEREO_p 13032 240 1024 3 2 2',
+    'smartx_CarLifeMedia_CF_48_STEREO_p 13032 240 1024 3 2 2',
+    'smartx_AndroidAutoMedia_CF_48_STEREO_p 13048 240 1024 3 2 2',
+    'smartx_SDARS_IP_CF_48_STEREO_p 13016 240 1024 3 2 2',
+];
 const SILENT_HOLD_MS = 1500;          // that long below SILENT_DB before it says 'silent'
 const SILENT_DB = -70;                // full band below this: nothing is playing (or the route carries nothing)
 const RETRY_MS = 5000;                // the socket gone: tried again this often

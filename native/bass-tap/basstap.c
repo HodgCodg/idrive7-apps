@@ -174,7 +174,7 @@ static int find_header(rbuf *b) {
     const uint8_t *m = b->map;
     for (size_t o = 0; o + 64 <= b->size; o += 4) {
         uint32_t P = u32at(m, o), N = u32at(m, o + 4), C = u32at(m, o + 8), Cm = u32at(m, o + 12);
-        if (P < 16 || P > 8192 || N < 2 || N > 64 || C < 1 || C > 32 || Cm < C || Cm > 64) continue;
+        if (P < 16 || P > 8192 || N < 2 || N > 64 || C < 1 || C > 32 || (Cm && Cm < C) || Cm > 64) continue;   /* BMW's build leaves channels-max 0 */
         uint32_t tot = P * N, r = u32at(m, o + 16), w = u32at(m, o + 20), fmt = u32at(m, o + 24), ss = u32at(m, o + 28), lvl = u32at(m, o + 32);
         if (tot > (1u << 20) || r >= tot || w >= tot || fmt < 1 || fmt > 3 || ss != (fmt == 2 ? 2u : 4u) || lvl > tot) continue;
         if (m[o + 36] > 1 || m[o + 37] > 1 || m[o + 38] > 1 || m[o + 39] > 1) continue;
@@ -339,7 +339,7 @@ int main(void) {
     char forced_name[256] = "", prefer[128] = "";
     struct rusage ru0; getrusage(RUSAGE_SELF, &ru0); double cpu = 0; struct timespec cpu_t0; clock_gettime(CLOCK_MONOTONIC, &cpu_t0);
     double bass_acc = 0, full_acc = 0; int beat_acc = 0;
-    fprintf(stderr, "bass-tap 0.2.1: listening on %s; buffers in %s, else capture %s\n", path, shm_dir, pcm_name);
+    fprintf(stderr, "bass-tap 0.2.2: listening on %s; buffers in %s, else capture %s\n", path, shm_dir, pcm_name);
 
     for (;;) {
         struct pollfd pf = { .fd = ls, .events = POLLIN };

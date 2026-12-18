@@ -23,7 +23,7 @@ The head unit needs the MGU Store set up already.
 | `idrive7-renderd` 2.1.19 | `kit/renderd/prebuilt` | the apps' GPU renderer (60 fps) |
 | `mgu-inputgate` 1.2.2 | `kit/renderd/inputgate/tool` | the iDrive controller in the apps |
 | `car-browser-gpu` 1.1.4 | [`native/car-browser/gpu-access`](native/car-browser/gpu-access) | Car Browser: hardware video decoding, its web engine outside the app's disk quota, a network check |
-| `bass-tap` 0.2.1 | [`native/bass-tap`](native/bass-tap/basstap.c) | Bass Ambient: hears the bass of the music |
+| `bass-tap` 0.2.2 | [`native/bass-tap`](native/bass-tap/basstap.c) | Bass Ambient: hears the bass of the music |
 
 **Bass Ambient:** uninstall **Ambient config** first. Both drive the same lights through the same diagnostic link
 and would fight. Bass Ambient has everything Ambient config has.
