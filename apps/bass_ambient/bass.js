@@ -67,7 +67,7 @@ class Bass extends EventEmitter {
     }
 
     async stop() {
-        if (!this._run) return;
+        if (!this._run) { this._set('off', ''); return; }   // a state left by a route that ended after a stop
         this._run = false;
         clearInterval(this._timer); clearTimeout(this._retry);
         if (this._s) { try { this._s.destroy(); } catch (e) { /* ignore */ } this._s = null; }
@@ -76,6 +76,7 @@ class Bass extends EventEmitter {
     }
 
     _set(state, why) {
+        if (!this._run && state !== 'off') return;      // stopped: only 'off' (a route still finishing must not set another)
         if (state === this.state && why === this.why) return;
         this.state = state; this.why = why || '';
         this.log.info('bass: ' + state + (why ? ' (' + why + ')' : ''));
@@ -145,6 +146,7 @@ class Bass extends EventEmitter {
         this._busy = true;
         try {
             const now = await this._playing();
+            if (!this._run) return;                         // stopped meanwhile: no new route
             if (this._ours && this._ours.source === now.src) return;
             if (this._ours) await this._unroute();
             if (now.src == null) {
@@ -159,6 +161,7 @@ class Bass extends EventEmitter {
             const r = await this._call('connect', { sourceID: now.src, sinkID: TAP_SINK });
             const conn = r && r.mainConnectionID;
             if (!conn) { this._set('error', 'connect refused: ' + JSON.stringify(r).slice(0, 80)); return; }
+            if (!this._run) { await this._call('disconnect', { mainConnectionID: conn }); return; }   // stopped while connecting: never left behind
             this._ours = { conn, source: now.src, speakers: now.speakers.filter((c) => c.sourceID === now.src).map((c) => c.sinkID) };
             // the speakers must still have it: else this was a move, not a second route
             await new Promise((res) => setTimeout(res, 600));
@@ -179,6 +182,14 @@ class Bass extends EventEmitter {
             }
             this._set(this._s ? 'silent' : 'no-tool', this._s ? '' : 'install the Bass tap tool from the Store');
         } finally { this._busy = false; }
+    }
+
+    /** what the audio manager has now (remote.js /ba/audio) */
+    async audio() {
+        const conns = connsOf(await this._call('getListMainConnections'));
+        const sources = ((await this._call('getListMainSources')) || {}).listMainSources || [];
+        const sinks = ((await this._call('getListMainSinks')) || {}).listMainSinks || [];
+        return { ours: this._ours, conns, sources: sources.map((x) => ({ id: x.sourceID, name: x.name, cls: x.sourceClassID })), sinks: sinks.map((x) => ({ id: x.sinkID, name: x.name })) };
     }
 
     async _unroute() {

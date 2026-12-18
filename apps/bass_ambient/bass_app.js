@@ -299,8 +299,8 @@ async function background(bg) {
     S.setBass(() => ({ level: bass.level(), beat: bass.beat() }));
     setInterval(() => {
         const want = !!(lights.scene && lights.scene.kind === 'bass') && lights.state === 'ours' && !control._away && !panicked;
-        if (want && bass.state === 'off') bass.start();
-        else if (!want && bass.state !== 'off') bass.stop().catch((e) => log.warn('bass: ' + e));
+        if (want && !bass._run) bass.start();
+        else if (!want && (bass._run || bass.state !== 'off')) bass.stop().catch((e) => log.warn('bass: ' + e));
     }, 1000);
     // remote.js: the owner's server checks the light show over Tailscale (127.0.0.1 only)
     let version = '?';

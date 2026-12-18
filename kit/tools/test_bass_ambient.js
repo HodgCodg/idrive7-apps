@@ -37,6 +37,7 @@ function manager(o) {
         proxy: async () => ({}),
         call: async (p, m, a) => {
             st.calls.push([m, a]);
+            if (o.slow) await new Promise((r) => setTimeout(r, o.slow));
             if (m === 'getListMainConnections') return { listConnections: st.conns.slice() };
             if (m === 'getListMainSources') return { listMainSources: sources };
             if (m === 'connect') {
@@ -110,6 +111,25 @@ function manager(o) {
     await wait(900);
     ok(b4.state === 'no-tool', 'no socket: asks for the tool');
     await b4.stop();
+
+    // stopped while a route is on its way (seen on the car 2026-12-18): nothing left on the tap sink, 'off', and it starts again
+    const m5 = manager({ slow: 150 });
+    const b5 = new Bass({ signals: m5.signals, log, sock });
+    b5.start();
+    await wait(50);
+    await b5.stop();
+    await wait(900);
+    ok(!m5.st.conns.some((c) => c.sinkID === 256), 'stopped mid-route: no connection left on the tap sink');
+    ok(b5.state === 'off', 'stopped mid-route: off, not a late state (' + b5.state + ')');
+    b5._set = Bass.prototype._set; b5._run = true; b5._set('error', 'x'); b5._run = false;
+    await b5.stop();
+    ok(b5.state === 'off', 'an error left after a stop: stop() makes it off again');
+    b5.start();
+    await wait(1200);
+    ok(m5.st.conns.some((c) => c.sinkID === 256), 'and it routes again after that');
+    await b5.stop();
+    await wait(400);
+    ok(!m5.st.conns.some((c) => c.sinkID === 256), 'its route taken away again');
 
     srv.close(); try { fs.unlinkSync(sock); } catch (e) { /* gone */ }
     console.log((fails ? 'FAILED ' + fails : 'ok') + ' (' + checks + ' checks)');

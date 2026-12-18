@@ -117,6 +117,7 @@ class Remote {
                 const p = u.pathname, post = req.method === 'POST';
                 if (p === '/ba/status') return send(res, 200, this.status());
                 if (p === '/ba/test' && !post) return send(res, 200, this.test || {});
+                if (p === '/ba/audio') { this.o.bass.audio().then((a) => send(res, 200, a), (e) => send(res, 500, { error: String(e) })); return; }
                 if (!post) return send(res, 404, { error: 'not found' });
                 if (p === '/ba/look') {
                     if (S.KINDS.indexOf(u.query.kind) < 0) return send(res, 400, { error: 'kind: one of ' + S.KINDS.join(', ') });
