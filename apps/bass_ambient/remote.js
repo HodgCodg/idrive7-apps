@@ -10,12 +10,14 @@
  *   POST /ba/test[?ms=8000]   every animation in turn for ms each, then the look from before back; GET /ba/test: results
  *   POST /ba/bench[?n=16]     where a light write's time goes (bench.js); the lights' writing held meanwhile
  *   POST /ba/sync?predict=0|1&offset=ms   Bass's kick timing: aim ahead of the beat or not, and a nudge (ms)
+ *   GET  /ba/amb/catalog?q=re, POST /ba/amb/burst   the car's own ambient light interfaces (ambx.js)
  * Localhost only. Node 8 syntax.
  */
 const http = require('http');
 const url = require('url');
 const S = require('./scenes');
 const { bench } = require('./bench');
+const ambx = require('./ambx');
 
 const PORT = 8779;
 const LOG_LINES = 200;
@@ -140,6 +142,19 @@ class Remote {
                     const src = Number(u.query.source), ms = Math.max(1000, Math.min(10000, Number(u.query.ms) || 4000));
                     if (!(src > 0)) return send(res, 400, { error: 'source=<id>' });
                     this.o.bass.probe(src, ms).then((r) => send(res, 200, r), (e) => send(res, 500, { error: String(e) }));
+                    return;
+                }
+                if (p === '/ba/amb/catalog') {
+                    try { return send(res, 200, ambx.find(String(u.query.q || 'ambient'))); } catch (e) { return send(res, 500, { error: String(e) }); }
+                }
+                if (p === '/ba/amb/burst' && post) {
+                    let body = '';
+                    req.on('data', (d) => { body += d; if (body.length > 200000) req.destroy(); });
+                    req.on('end', () => {
+                        let b;
+                        try { b = JSON.parse(body || '{}'); } catch (e) { return send(res, 400, { error: 'body: ' + e.message }); }
+                        ambx.burst(this.o.signals, b, this.o.log).then((r) => send(res, 200, r), (e) => send(res, 500, { error: String(e) }));
+                    });
                     return;
                 }
                 if (p === '/ba/bench' && post) {

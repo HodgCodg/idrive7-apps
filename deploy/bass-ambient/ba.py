@@ -9,6 +9,10 @@
   ba.py probe <source> [ms]    can that audio source reach the Bass tap? connects it to the song-recognition sink for
                                ms (default 4000), reports what the tap heard, ALWAYS disconnects (bass.js probe)
   ba.py audio                  the audio manager's connections, sources and sinks
+  ba.py bench [n]              time the light write path (two in flight too)
+  ba.py sync [predict=0|1] [offset=ms]   Bass's kick timing
+  ba.py amb-catalog [regex]    the car's own ambient light interfaces (read only)
+  ba.py amb-burst '<json>'     set / call an ambient light field in turn, timed (ambx.js)
   ba.py tap [SCAN|AUTO|PCM|USE <buffer>]   a command to bass-tap 0.2 and what it answered (SCAN: every router
                                buffer it can read, its layout and loudness); no command: its lines for 2.5 s
   ba.py push [--dry-run]       sign and send the app's code (the PUSHED branch, a clean worktree); runs from the next start
@@ -148,6 +152,16 @@ def main():
     elif a[0] == 'probe':
         ms = int(a[2]) if len(a) > 2 else 4000
         print(json.dumps(call(car, '/ba/probe?source=%s&ms=%d' % (a[1], ms), 'POST', b'', timeout=ms / 1000 + 30), indent=1))
+    elif a[0] == 'bench':
+        print(json.dumps(call(car, '/ba/bench?n=' + (a[1] if len(a) > 1 else '16'), 'POST', None, timeout=120), indent=1))
+    elif a[0] == 'sync':
+        q = '&'.join(a[1:])
+        print(json.dumps(call(car, '/ba/sync?' + q, 'POST', None, timeout=20)))
+    elif a[0] == 'amb-catalog':
+        import urllib.parse
+        print(json.dumps(call(car, '/ba/amb/catalog?q=' + urllib.parse.quote(a[1] if len(a) > 1 else 'ambient'), 'GET', None, timeout=30), indent=1))
+    elif a[0] == 'amb-burst':
+        print(json.dumps(call(car, '/ba/amb/burst', 'POST', json.dumps(json.loads(a[1])).encode(), {'Content-Type': 'application/json'}, timeout=120), indent=1))
     elif a[0] == 'tap':
         import urllib.parse
         r = call(car, '/ba/tap?ms=3000&cmd=' + urllib.parse.quote(' '.join(a[1:])), 'GET', None, timeout=20)

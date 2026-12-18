@@ -308,7 +308,7 @@ async function background(bg) {
     // remote.js: the owner's server checks the light show over Tailscale (127.0.0.1 only)
     let version = '?';
     try { version = require('./kit/app-spec.json').version; } catch (e) { /* not built */ }
-    new Remote({ lights, control, bass, strobe, version, log, lines: logLines, panicked: () => panicked }).start();
+    new Remote({ lights, control, bass, strobe, signals, version, log, lines: logLines, panicked: () => panicked }).start();
     return { ambient, lights, control, active, others, strobe, checks, bass, lookAgain: () => lights.find({ force: true }).then(counted) };
 }
 
