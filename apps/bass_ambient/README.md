@@ -17,7 +17,7 @@ How it hears the music:
 
 Limits: one light write takes ~200 ms and the whole cabin is 2 writes, so the lights follow the bass about 2-5 times
 a second, not every drum hit. Speed sets how dark it goes between hits (Slow 35 %, Normal 15 %, Fast 4 %). On a kick
-the upper lights flash the lower colour.
+the upper lights flash the lower color.
 
 **Status: not yet tried on a car.** The route to sink 256 and the capture are the unproven parts; `ba.py test` is how they get checked.
 
@@ -28,9 +28,9 @@ Browser. `deploy/bass-ambient/ba.py` drives it:
 
 | command | what it does |
 |---|---|
-| `ba.py status` | the lights (found, faults, writes a second, the colour each was sent), the scene, the Bass tap's state and level, the payload, the last log lines |
+| `ba.py status` | the lights (found, faults, writes a second, the color each was sent), the scene, the Bass tap's state and level, the payload, the last log lines |
 | `ba.py look <kind> [speed]` | put an animation on: solid, breathing, rainbow, fade, wave, bass; speed 1-3 |
-| `ba.py off` | the car's own colour back |
+| `ba.py off` | the car's own color back |
 | `ba.py test [ms]` | every animation at every speed in turn (default 8 s each), then the look from before; prints writes, frame rate, errors and the bass levels per step |
 | `ba.py push` | code update without a Store reinstall (below) |
 | `ba.py rollback` | the code before it, from the next start |

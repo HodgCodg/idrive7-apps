@@ -2,7 +2,7 @@
   "id": "bass_ambient",
   "title": "Bass Ambient",
   "description": "Ambient config with one more animation: the cabin light pulses with the bass of whatever is playing",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "vendor": "custom",
   "loggingId": "OAB3",
   "iconGlyph": "ambient",
@@ -22,11 +22,11 @@
       "statusAmbientLightInteriorColour": "rs"
     },
     "de.bmw.infotainment.drivingexcitement.FES": {
-      "_optional": "the driving mode: colours by mode",
+      "_optional": "the driving mode: colors by mode",
       "statusFESVehicleDynamicSwitchHMI": "rs"
     },
     "de.bmw.infotainment.misc.MDrive": {
-      "_optional": "an M car's M Setup engine mode: colours by mode",
+      "_optional": "an M car's M Setup engine mode: colors by mode",
       "controlDisplayMSystems": "rs"
     },
     "com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu": {
@@ -155,7 +155,7 @@
     },
     {
       "key": "keep",
-      "label": "My colour back at each start",
+      "label": "My color back at each start",
       "type": "bool",
       "default": true
     },

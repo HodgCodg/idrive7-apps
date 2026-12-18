@@ -1,9 +1,9 @@
 'use strict';
 /**
- * ambient.js - the ambient light's colour: set by hand, or by the driving mode.
+ * ambient.js - the ambient light's color: set by hand, or by the driving mode.
  *
- * The ambient light has the colours of BMW's own menu, numbered slots (FARBAUSWAHL_1..12 on the bus; which
- * colour a number is depends on the car). ComfortFunctionIuK.statusAmbientLightInteriorColour says which one is
+ * The ambient light has the colors of BMW's own menu, numbered slots (FARBAUSWAHL_1..12 on the bus; which
+ * color a number is depends on the car). ComfortFunctionIuK.statusAmbientLightInteriorColour says which one is
  * on; ambientLightInteriorColour sets one. A set names only the slot and leaves every other field "not filled",
  * so brightness and the light's other modes stay as they are.
  *
@@ -11,18 +11,18 @@
  * petrol and diesel cars Comfort and Eco Pro, on plug-in hybrids Hybrid (with Hybrid Eco Pro) and Electric, and
  * Adaptive. A plug-in hybrid is known from the first PHEV mode the car reports (setting carKind, kept). Each mode
  * value the car sends is logged once.
- * Driving mode (FES statusFESVehicleDynamicSwitchHMI): when it changes to a mode with a colour set, that colour;
+ * Driving mode (FES statusFESVehicleDynamicSwitchHMI): when it changes to a mode with a color set, that color;
  * M cars (#330): their M Setup's engine mode (MDrive controlDisplayMSystems.controlDisplayEngineMode: Komfort, Sport,
  * Sport Plus) too, as Redline's HUD reads it, since there the driving mode stays Comfort; whichever of the two changed
  * last is the mode (M1 / M2 or the mode button may move one and not the other);
- * to one set to "Leave as is", the driver's own colour back (setting "restore"). The driver's own colour is the
+ * to one set to "Leave as is", the driver's own color back (setting "restore"). The driver's own color is the
  * last one not set by this app's driving modes: one chosen in BMW's menu or by hand here. One write at a time, at
- * most one each 1.5 s, and only a colour the car does not show already.
+ * most one each 1.5 s, and only a color the car does not show already.
  *
  *   const a = new Ambient({ settings, signals, log });
  *   await a.start();
  *   a.slot() -> 1..12 | null        a.mode() -> one of MODES, or null        a.modes() -> this car's
- *   a.own() -> the driver's own colour | null       a.setSlot(n) by hand       a.on('change', fn)
+ *   a.own() -> the driver's own color | null       a.setSlot(n) by hand       a.on('change', fn)
  */
 const EventEmitter = require('events');
 
@@ -122,7 +122,7 @@ class Ambient extends EventEmitter {
     own() { return this._own; }
 
     async start() {
-        const light = await this.signals.watch(LIGHT, '1', { statusAmbientLightInteriorColour: (v) => this.colour(v) }, this.log);
+        const light = await this.signals.watch(LIGHT, '1', { statusAmbientLightInteriorColour: (v) => this.color(v) }, this.log);
         this._proxy = light.proxy;
         this.available = !!light.proxy;
         if (light.error) { this.error = light.error; this.log.warn('ambient light: ' + light.error); }
@@ -134,12 +134,12 @@ class Ambient extends EventEmitter {
     }
 
     /* A status of the ambient light. */
-    colour(v) {
+    color(v) {
         const n = slotOf(v && v.statusMenuAmbientePanoramicRoofInteriorLighting);
         if (n === null || n === this._slot) return;
         this._slot = n;
         if (n !== this._ours) {
-            if (this._own !== n) this.log.info('ambient: colour ' + n + ' (the driver\'s own)');
+            if (this._own !== n) this.log.info('ambient: color ' + n + ' (the driver\'s own)');
             this._own = n;
             this._ours = null;
         }
@@ -183,7 +183,7 @@ class Ambient extends EventEmitter {
         this.emit('change');
     }
 
-    /* The colour the driving mode asks for, or the driver's own back; nothing while not following, or while any colour
+    /* The color the driving mode asks for, or the driver's own back; nothing while not following, or while any color
      * is possible (slotsOff: the driving modes have looks of their own then, main.js). */
     follow() {
         if (this.slotsOff || !this.settings.get('follow') || !this._mode) return;
@@ -192,7 +192,7 @@ class Ambient extends EventEmitter {
         else if (this.settings.get('restore') !== false && this._ours !== null && this._own !== null) this._write(this._own, 'own');
     }
 
-    /* By hand: the driver's own colour from now. */
+    /* By hand: the driver's own color from now. */
     setSlot(n) {
         if (!(n >= 1 && n <= SLOTS)) return;
         this._own = n;
@@ -217,12 +217,12 @@ class Ambient extends EventEmitter {
         if (why === 'mode') this._ours = n;
         else if (why === 'own') this._ours = null;
         if (n === this._slot) return;
-        if (!this._proxy) { this.log.warn('ambient: colour ' + n + ' not set: the car\'s ambient light does not answer'); return; }
+        if (!this._proxy) { this.log.warn('ambient: color ' + n + ' not set: the car\'s ambient light does not answer'); return; }
         this._busy = true;
         this._last = this.now();
-        this.log.info('ambient: setting colour ' + n + ' (' + ({ mode: 'driving mode ' + this._mode, own: 'the driver\'s own back', hand: 'by hand' })[why] + ')');
+        this.log.info('ambient: setting color ' + n + ' (' + ({ mode: 'driving mode ' + this._mode, own: 'the driver\'s own back', hand: 'by hand' })[why] + ')');
         Promise.resolve().then(() => this.signals.set(this._proxy, 'ambientLightInteriorColour', request(n)))
-            .then(() => { this.error = null; }, (e) => { this.error = String(e && e.message || e); this.log.warn('ambient: setting colour ' + n + ': ' + this.error); })
+            .then(() => { this.error = null; }, (e) => { this.error = String(e && e.message || e); this.log.warn('ambient: setting color ' + n + ': ' + this.error); })
             .then(() => { this._busy = false; this.emit('change'); this._next(); });
     }
 

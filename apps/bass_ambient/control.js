@@ -1,11 +1,11 @@
 'use strict';
 /**
- * control.js - which colour is on: the driver's own look (Colour and Animations tabs), a driving mode's look,
- * or the car's own colour.
+ * control.js - which color is on: the driver's own look (Color and Animations tabs), a driving mode's look,
+ * or the car's own color.
  *
  *   look      the driver's look: { kind, upper: { rgb, bright }, lower: { rgb, bright }, speed }
- *   on        the look is on (false: the car's own colour)
- *   mode_<m>  a driving mode's look, 'original' (BMW's original colour in that mode), or null (nothing picked:
+ *   on        the look is on (false: the car's own color)
+ *   mode_<m>  a driving mode's look, 'original' (BMW's original color in that mode), or null (nothing picked:
  *             the driver's look, or the car's)
  *   favs      up to six saved looks
  * Settings: follow (looks by driving mode), welcome (a sweep at each start), sportPulse (red for 1.5 s when
@@ -13,7 +13,7 @@
  * (Redline's shift flash and other apps', from the file FLASH_FILE: { rgb, ms } written whole).
  * The car locked and left (parked or standby, nobody in it: away(true)): every light back to the car's own and nothing
  * renewed; someone back in (living, ignition, driving): the look again, with the welcome sweep when it is on.
- * Over the look (or the car's own colour), with their settings switched on (both off by default): turn(side) - while a turn signal is on, that side's
+ * Over the look (or the car's own color), with their settings switched on (both off by default): turn(side) - while a turn signal is on, that side's
  * door lines blink green, fully on and off, as fast as the lights take it (setting turnGlow; hazards: both sides; not with
  * the car locked and left); doors(open) - an open door's line blinks red until it closes (setting doorRed; not with
  * the car locked and left, so a door left open does not keep the body module awake); with the hazards on (setting
@@ -27,9 +27,9 @@ const FAVS = 6;
 const DEFAULT_LOOK = { kind: 'solid', upper: { rgb: [120, 60, 255], bright: 80 }, lower: { rgb: [120, 60, 255], bright: 80 }, speed: 2 };
 const NIGHT = 0.5;
 const GLOW = [0, 230, 60], RED = [255, 0, 0];
-/* On one frame, dark the next (the light on at no brightness: black, not the car's own colour). */
+/* On one frame, dark the next (the light on at no brightness: black, not the car's own color). */
 const blink = (rgb) => (t, on) => (on ? { rgb, bright: 100 } : { rgb: [0, 0, 0], bright: 0 });
-/* Bright one frame, dim the next (every light one colour: one write a bus, so it keeps about the hazards' pace). */
+/* Bright one frame, dim the next (every light one color: one write a bus, so it keeps about the hazards' pace). */
 const PULSE_DIM = 15;
 const pulse = (rgb) => (t, on) => ({ rgb, bright: on ? 100 : PULSE_DIM });
 const DOORS = ['driver front', 'driver rear', 'passenger front', 'passenger rear'];
@@ -45,7 +45,7 @@ const doorOf = (l) => {
 /* A door's line light. The turn glow and an open door's red blink only these (one write each a frame, ~2.4 blinks a
  * second on the car against ~0.8 with every light of a side); a car whose side or door has none blinks all of them.
  * Not a line's second strip (a G26's "door line 2"): with both strips a side had twice the writes, so the blink went
- * half as fast and the strips lit visibly one after another (#169). The second strip keeps the look's colour. */
+ * half as fast and the strips lit visibly one after another (#169). The second strip keeps the look's color. */
 const isLine = (l, both) => (both ? / door line( 2)?$/i : / door line$/i).test(String(l.name || ''));
 // the body module's own open-door warnings (TAB_INNENLICHT_FUNKTIONSMODI), each door's mode; seconds a write lasts
 const CAR_DOOR_MODE = { 'driver front': 0x23, 'driver rear': 0x24, 'passenger front': 0x25, 'passenger rear': 0x26 };
@@ -70,7 +70,7 @@ class Control {
     modeOriginal(m) { return this.settings.get('mode_' + m) === 'original'; }
     favs() { const f = this.settings.get('favs'); return Array.isArray(f) ? f.filter(valid).slice(0, FAVS) : []; }
 
-    /** The look on now (null: the car's colour), and why: 'mode' or 'own'. */
+    /** The look on now (null: the car's color), and why: 'mode' or 'own'. */
     target() {
         if (this._away) return { look: null, why: 'away' };
         const follow = this.settings.get('follow') !== false && this._mode;
@@ -110,7 +110,7 @@ class Control {
         on = !!on;
         if (on === this._away) return;
         this._away = on;
-        this.log.info('ambient: ' + (on ? 'the car is parked: the car\'s own light' : 'someone is in the car: our colour again'));
+        this.log.info('ambient: ' + (on ? 'the car is parked: the car\'s own light' : 'someone is in the car: our color again'));
         this.signals();
         const t = this.target();
         if (!on && this.settings.get('welcome') && t.look) this._show(Object.assign(copy(t.look), { kind: 'welcome', then: t.look }));
@@ -182,7 +182,7 @@ class Control {
     }
     /**
      * The footwell lights have a second, bright white LED the body module switches on for an open door or the reading
-     * light; our colour, written again every 40 s, covers it (#275). Setting footwellDoor (on by default): with a door
+     * light; our color, written again every 40 s, covers it (#275). Setting footwellDoor (on by default): with a door
      * open the footwell lights are the car's, so its white shows, and ours again once the doors are shut. Setting
      * footwellCar (off by default): the footwell lights stay the car's all the time (the white reading light too: no
      * signal says it is on).
@@ -208,7 +208,7 @@ class Control {
 
     apply() {
         const t = this.target();
-        if (t.look) this._show(t.look); else { this._shown = null; this.lights.carColour(); }
+        if (t.look) this._show(t.look); else { this._shown = null; this.lights.carColor(); }
     }
 
     _show(scene) {
@@ -227,9 +227,9 @@ class Control {
         return l;
     }
 
-    carColour() { this.settings.set('on', false); this.apply(); }
+    carColor() { this.settings.set('on', false); this.apply(); }
 
-    /** A driving mode's look; 'original': BMW's original colour; null: nothing picked. */
+    /** A driving mode's look; 'original': BMW's original color; null: nothing picked. */
     setModeLook(m, look) { this.settings.set('mode_' + m, look === 'original' ? look : look ? copy(look) : null); this.apply(); }
 
     /** Saves the look in the first free place (all six taken: instead of the oldest). */

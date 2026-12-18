@@ -3,21 +3,21 @@
  * scenes.js - what each light shows at a moment. Pure: a scene and a light in, { rgb, bright } out.
  *
  * A scene: { kind, upper: { rgb, bright }, lower: { rgb, bright }, speed }
- *   solid      upper and lower lights each their own colour (the same colour for both: one colour)
- *   breathing  the colour slowly brighter and dimmer
- *   rainbow    the whole cabin through every colour
- *   fade       slowly from the upper colour to the lower one and back
- *   wave       a band of colour rolling from one side of the cabin to the other (bus by bus)
- *   welcome    a sweep of the colour from the dash to the rear, once (then solid)
- *   pulse      red for 1.5 s, then the colour (Sport)
- *   bass       brighter with the bass of what is playing (bass.js, setBass), each light in its own colour; on a
- *              kick the upper lights flash the lower colour. A write takes ~200 ms (lights.js), so it follows the
+ *   solid      upper and lower lights each their own color (the same color for both: one color)
+ *   breathing  the color slowly brighter and dimmer
+ *   rainbow    the whole cabin through every color
+ *   fade       slowly from the upper color to the lower one and back
+ *   wave       a band of color rolling from one side of the cabin to the other (bus by bus)
+ *   welcome    a sweep of the color from the dash to the rear, once (then solid)
+ *   pulse      red for 1.5 s, then the color (Sport)
+ *   bass       brighter with the bass of what is playing (bass.js, setBass), each light in its own color; on a
+ *              kick the upper lights flash the lower color. A write takes ~200 ms (lights.js), so it follows the
  *              bass two to five times a second, not every drum hit.
  * speed: 1 slow, 2 normal, 3 fast.
  */
 const KINDS = ['solid', 'breathing', 'rainbow', 'fade', 'wave', 'bass'];
 const ONCE = { welcome: 2600, pulse: 2000 };
-const NAMES = { solid: 'Solid', breathing: 'Breathing', rainbow: 'Rainbow', fade: 'Smooth fade', wave: 'Colour wave', welcome: 'Welcome sweep', pulse: 'Sport pulse', bass: 'Bass' };
+const NAMES = { solid: 'Solid', breathing: 'Breathing', rainbow: 'Rainbow', fade: 'Smooth fade', wave: 'Color wave', welcome: 'Welcome sweep', pulse: 'Sport pulse', bass: 'Bass' };
 const PERIOD = { 1: 1.6, 2: 1, 3: 0.55 };      // x the base time of each animation
 
 function hsv(h, s, v) {
@@ -77,8 +77,8 @@ function lightAt(scene, light, t) {
         return { rgb: mix(scene.upper.rgb, scene.lower.rgb, f), bright: Math.round(scene.upper.bright + (scene.lower.bright - scene.upper.bright) * f) };
     }
     case 'wave': {
-        // the base colour's hue, a band 120 degrees wide rolling from one LIN bus to the other (on a G20 the passenger's
-        // doors, then the dash and the driver's doors): every light of a bus one colour, so a frame is one write a bus
+        // the base color's hue, a band 120 degrees wide rolling from one LIN bus to the other (on a G20 the passenger's
+        // doors, then the dash and the driver's doors): every light of a bus one color, so a frame is one write a bus
         // (NAD 0) and the wave stays smooth; a light without a bus (the picture's) by where it sits, front to rear
         const at = typeof light.bus === 'number' ? light.bus * 0.25 : light.y;
         const h = hueOf(base.rgb) + 60 * Math.sin(2 * Math.PI * (t / (5000 * k) - at));

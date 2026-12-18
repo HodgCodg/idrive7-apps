@@ -1,7 +1,7 @@
 'use strict';
-// Ambient config's any colour (apps/bass_ambient: lin.js, scenes.js, lights.js, control.js): the body controller's
+// Ambient config's any color (apps/bass_ambient: lin.js, scenes.js, lights.js, control.js): the body controller's
 // status read and writes, the animations, one write at a time with the lights renewed and given back, the
-// driving modes' looks, favourites and the flash file.
+// driving modes' looks, favorites and the flash file.
 //   node kit/tools/test_ambient_rgb.js
 const fs = require('fs');
 const os = require('os');
@@ -28,7 +28,7 @@ const reply = (did, locs, fault) => {
     for (let i = 0; i < 26; i++) b.push.apply(b, locs[i] ? [locs[i], 254, 60, 120, 100, 0, fault === i ? 1 : 0, 0, 0, 0] : [0xff, 0xff, 0xff, 0xff, 0x7f, 3, 7, 7, 7, 7]);
     return b.concat([2]);
 };
-// the ring: a tap near red / green / blue gives exactly that colour; the < / > steps land on them (#135)
+// the ring: a tap near red / green / blue gives exactly that color; the < / > steps land on them (#135)
 const same = (a, b) => a.join() === b.join();
 ok(same(S.hsv(S.snapHue(3), 1, 1), [255, 0, 0]) && same(S.hsv(S.snapHue(357.5), 1, 1), [255, 0, 0]), 'a tap 3 degrees off red is red');
 ok(same(S.hsv(S.snapHue(118), 1, 1), [0, 255, 0]) && same(S.hsv(S.snapHue(244), 1, 1), [0, 0, 255]), 'near green / blue: exactly green / blue');
@@ -39,36 +39,36 @@ ok(seen.indexOf(0) >= 0 && seen.indexOf(120) >= 0 && seen.indexOf(240) >= 0 && s
 ok(S.stepHue(0, -15) === 345 && S.stepHue(345, 15) === 0, '< from red wraps to 345, > back to red');
 const bus1 = L.parseStatus(0, reply([0xda, 0x5f], [0x0f, 0x0e, 0x0c], 1));
 ok(bus1.length === 3 && bus1[2].nad === 3 && bus1[2].name === 'Passenger front door line' && bus1[2].part === 'upper' && bus1[1].part === 'lower', 'status: lights, places, upper / lower');
-ok(bus1[0].rgb.join() === '120,60,254' && bus1[0].bright === 100 && bus1[1].fault && !bus1[0].fault, 'status: colour read red, green, blue; a fault');
+ok(bus1[0].rgb.join() === '120,60,254' && bus1[0].bright === 100 && bus1[1].fault && !bus1[0].fault, 'status: color read red, green, blue; a fault');
 // #182: BDC_G11 (G30) names doors and dash by height: 0x0A / 0x11 / 0x14 / 0x16 / 0x18 its lower strips
 const g11 = L.parseStatus(0, reply([0xda, 0x5f], [0x0a, 0x11, 0x14, 0x16, 0x18, 0x13, 0x05]), L.BDC_G11);
 ok(g11.slice(0, 5).every((l) => l.part === 'lower') && g11[5].part === 'upper' && g11[6].part === 'upper' && g11[4].name === 'Dash bottom passenger', 'BDC_G11: rear door / dash bottom strips are lower lights');
 const g05 = L.parseStatus(0, reply([0xda, 0x5f], [0x0a, 0x18]));
 ok(g05.every((l) => l.part === 'upper') && /decor/i.test(g05[1].name), 'BDC_G05 (no index): the same codes stay decor lines');
 ok(L.parseStatus(0, [0x7f, 0x22, 0x31]) === null && L.parseStatus(1, reply([0xda, 0x5f], [1])) === null, 'status: a refusal or another bus\'s reply is none');
-ok(L.writeFrame(0, 3, [255, 0, 300], 120, 400).join() === [0xda, 0x5e, 3, 1, 100, 0xfe, 0, 0xfe, 254].join(), 'write: colours stop at FE, brightness 100, 254 s');
+ok(L.writeFrame(0, 3, [255, 0, 300], 120, 400).join() === [0xda, 0x5e, 3, 1, 100, 0xfe, 0, 0xfe, 254].join(), 'write: colors stop at FE, brightness 100, 254 s');
 ok(L.writeFrame(1, 1, [10, 20, 30], 50, 5).slice(0, 2).join() === [0xe3, 0xd1].join() && L.releaseFrame(1, 4).join() === [0xe3, 0xd1, 4, 0, 0, 0, 0, 0, 0].join(), 'bus 2 write; give back');
 ok(L.sample().length === 19, 'the picture\'s G20 before the car answers');
 
 // scenes
 const look = (kind, extra) => Object.assign({ kind, upper: { rgb: [255, 0, 0], bright: 80 }, lower: { rgb: [0, 0, 255], bright: 40 }, speed: 2 }, extra);
 const up = { part: 'upper', y: 0.2 }, low = { part: 'lower', y: 0.8 };
-ok(S.lightAt(look('solid'), up, 0).rgb.join() === '255,0,0' && S.lightAt(look('solid'), low, 0).bright === 40, 'solid: upper and lower colours');
+ok(S.lightAt(look('solid'), up, 0).rgb.join() === '255,0,0' && S.lightAt(look('solid'), low, 0).bright === 40, 'solid: upper and lower colors');
 const br = [0, 1000, 2000].map((t) => S.lightAt(look('breathing'), up, t).bright);
 ok(br[0] < 15 && br[2] === 80 && br[1] > br[0] && br[1] < br[2], 'breathing: dim to bright (' + br + ')');
 ok(S.lightAt(look('rainbow'), up, 0).rgb.join() !== S.lightAt(look('rainbow'), up, 4000).rgb.join(), 'rainbow moves on');
-ok(S.lightAt(look('fade'), up, 0).rgb.join() === '255,0,0' && S.lightAt(look('fade'), up, 4000).rgb.join() === '0,0,255', 'fade: upper colour to lower');
+ok(S.lightAt(look('fade'), up, 0).rgb.join() === '255,0,0' && S.lightAt(look('fade'), up, 4000).rgb.join() === '0,0,255', 'fade: upper color to lower');
 ok(S.lightAt(look('wave'), { part: 'upper', y: 0 }, 0).rgb.join() !== S.lightAt(look('wave'), { part: 'upper', y: 0.25 }, 0).rgb.join(), 'wave: front and rear differ');
 ok(S.lightAt(look('welcome'), { part: 'upper', y: 0.9 }, 100).bright === 0 && S.lightAt(look('welcome'), { part: 'upper', y: 0.9 }, 2600).bright === 80, 'welcome: the rear comes on last');
-ok(S.lightAt(look('pulse'), low, 1000).rgb.join() === '255,0,0' && S.lightAt(look('pulse'), low, 1600).rgb.join() === '0,0,255', 'pulse: red for 1.5 s, then the colour');
+ok(S.lightAt(look('pulse'), low, 1000).rgb.join() === '255,0,0' && S.lightAt(look('pulse'), low, 1600).rgb.join() === '0,0,255', 'pulse: red for 1.5 s, then the color');
 ok(S.lightAt(look('wave'), { part: 'upper', y: 0, bus: 0 }, 300).rgb.join() === S.lightAt(look('wave'), { part: 'lower', y: 0.8, bus: 0 }, 300).rgb.join()
     && S.lightAt(look('wave'), { part: 'upper', y: 0, bus: 0 }, 300).rgb.join() !== S.lightAt(look('wave'), { part: 'upper', y: 0, bus: 1 }, 300).rgb.join(),
-    'wave on the car: one colour a bus, the buses apart');
+    'wave on the car: one color a bus, the buses apart');
 ok(S.moves(look('wave')) && !S.moves(look('solid')) && S.lasts(look('welcome')) > 0 && S.lasts(look('wave')) === 0, 'moving and once-only scenes');
 ok(Math.round(S.hueOf([0, 0, 255])) === 240 && S.hsv(120, 1, 1).join() === '0,255,0', 'hue');
 
 (async () => {
-    // a body controller (as the car's, BDC_G05): remembers each light's colour, NAD 0 colours every light of its bus,
+    // a body controller (as the car's, BDC_G05): remembers each light's color, NAD 0 colors every light of its bus,
     // reads report what the lights show; drop: the next write to that NAD is answered but not taken (as the car does)
     const BUS = [[0x0f, 0x0c], [0x15, 0x01, 0x05, 0x13]];
     const lit = BUS.map((b) => b.map(() => [0, 0, 0]));
@@ -105,9 +105,9 @@ ok(Math.round(S.hueOf([0, 0, 255])) === 240 && S.hsv(120, 1, 1).join() === '0,25
     const lights = new Lights({ diag, log, checkMs: 40 });
     const found = await lights.find();
     ok(found.length === 6 && lights.state === 'car', 'find: both buses, nothing written yet');
-    ok(writes.length === 0, 'nothing written before a colour is picked');
+    ok(writes.length === 0, 'nothing written before a color is picked');
 
-    // the lights known from an earlier start: the colour out before any read, the same lights kept by find()
+    // the lights known from an earlier start: the color out before any read, the same lights kept by find()
     const fresh = new Lights({ diag, log, checkMs: 40, known: JSON.parse(JSON.stringify(found)) });
     ok(fresh.lights.length === 6 && fresh.state === 'car', 'known lights: there before a read');
     fresh.show(look('solid', { upper: { rgb: [0, 0, 255], bright: 80 }, lower: { rgb: [0, 0, 255], bright: 80 } }));
@@ -154,10 +154,10 @@ ok(Math.round(S.hueOf([0, 0, 255])) === 240 && S.hsv(120, 1, 1).join() === '0,25
     ok(said3.some((m) => /units answering: 10:0F25F0 12:0F26B4/.test(m)) && said3.some((m) => /answer at 10: using it/.test(m)), 'the units and the address logged');
     g05.show(look('solid', { upper: { rgb: [0, 255, 0], bright: 80 }, lower: { rgb: [0, 255, 0], bright: 80 } }));
     await sleep(300);
-    ok(to10.some((r) => r[0] === 0x2e), 'colours written to 0x10');
+    ok(to10.some((r) => r[0] === 0x2e), 'colors written to 0x10');
     g05.stop();
     // #197 blind: a G21's body module answers the light reads "busy" for the whole drive but takes writes: one light per
-    // bus (NAD 0), any colour on all of them; not read again, "Look again" (force) reads
+    // bus (NAD 0), any color on all of them; not read again, "Look again" (force) reads
     const busyCar = (o) => {
         const c = { reads: 0, writes: [], readsWork: false };
         c.diag = {
@@ -182,7 +182,7 @@ ok(Math.round(S.hueOf([0, 0, 255])) === 240 && S.hsv(120, 1, 1).join() === '0,25
     bc1.writes.length = 0;
     blind.show(look('solid', { upper: { rgb: [0, 255, 0], bright: 80 } }));
     await sleep(300);
-    ok(bc1.writes.some((w) => w[0] === 0xda && w[2] === 0 && w[3] === 1 && w[5] === 0 && w[6] === 254) && bc1.writes.some((w) => w[0] === 0xe3 && w[2] === 0 && w[3] === 1), 'a colour goes to every light of both buses (NAD 0)');
+    ok(bc1.writes.some((w) => w[0] === 0xda && w[2] === 0 && w[3] === 1 && w[5] === 0 && w[6] === 254) && bc1.writes.some((w) => w[0] === 0xe3 && w[2] === 0 && w[3] === 1), 'a color goes to every light of both buses (NAD 0)');
     const readsB = bc1.reads;
     await blind.find();
     ok(bc1.reads === readsB, 'blind: not read again');
@@ -223,7 +223,7 @@ ok(Math.round(S.hueOf([0, 0, 255])) === 240 && S.hsv(120, 1, 1).join() === '0,25
     await gwOnly.find();
     gwOnly.show(look('solid', { upper: { rgb: [0, 0, 255], bright: 80 } }));
     await sleep(300);
-    ok(gwOnly.blind && gwOnly.bdc === 0x10 && bw.some((w) => w[3] === 1), 'writes taken only at 0x10: blind there, the colour written to 0x10');
+    ok(gwOnly.blind && gwOnly.bdc === 0x10 && bw.some((w) => w[3] === 1), 'writes taken only at 0x10: blind there, the color written to 0x10');
     gwOnly.stop();
     // the body module's index read once when it answers with lights: BDC_G11's names used
     const g11log = [];
@@ -249,7 +249,7 @@ ok(Math.round(S.hueOf([0, 0, 255])) === 240 && S.hsv(120, 1, 1).join() === '0,25
     reads = 0;
     lights.show(look('solid', { lower: { rgb: [255, 0, 0], bright: 80 } }));
     await sleep(100);
-    ok(writes.length === 4 && writes.every((w) => w[2] === 0) && lights.state === 'ours', 'one colour on every light: one write a bus, NAD 0, sent once more (' + writes.length + ')');
+    ok(writes.length === 4 && writes.every((w) => w[2] === 0) && lights.state === 'ours', 'one color on every light: one write a bus, NAD 0, sent once more (' + writes.length + ')');
     ok(lit[0].concat(lit[1]).every((c) => c.join() === '254,0,0'), 'every light red');
 
     writes.length = 0;
@@ -260,7 +260,7 @@ ok(Math.round(S.hueOf([0, 0, 255])) === 240 && S.hsv(120, 1, 1).join() === '0,25
     ok(fw && fw[4] === 40 && fw[7] === 0xfe && fw[8] === 60, 'the footwell (lower): blue at 40 %, held 60 s');
     ok(lit[1][1].join() === '0,0,254' && lit[1][0].join() === '254,0,0', 'the footwell blue, the dash red');
     await sleep(300);
-    ok(writes.length === 4 && reads === 0, 'a still colour: sent once more, nothing more until the renewal, no read-back');
+    ok(writes.length === 4 && reads === 0, 'a still color: sent once more, nothing more until the renewal, no read-back');
 
     // the body controller drops a write (answered 6E, not taken): sent once more, it takes it
     writes.length = 0; drop = { bus: 1, nad: 0 };
@@ -277,18 +277,18 @@ ok(Math.round(S.hueOf([0, 0, 255])) === 240 && S.hsv(120, 1, 1).join() === '0,25
     await sleep(60);
     // (from the rainbow's first write: the breathing's write under way at the switch may land first)
     const rw = writes.slice(Math.max(0, writes.findIndex((w) => w[2] === 0)));
-    ok(rw.length >= 2 && rw.slice(0, 2).every((w) => w[2] === 0 && w.slice(5, 8).join() === rw[0].slice(5, 8).join()), 'rainbow: the whole car one colour, 2 writes a frame');
+    ok(rw.length >= 2 && rw.slice(0, 2).every((w) => w[2] === 0 && w.slice(5, 8).join() === rw[0].slice(5, 8).join()), 'rainbow: the whole car one color, 2 writes a frame');
     writes.length = 0;
     lights.show(look('wave'));
     await sleep(100);
     ok(writes.length >= 2 && writes.every((w) => w[2] === 0) && writes[0].slice(5, 8).join() !== writes[1].slice(5, 8).join(),
-        'a colour wave: a colour a bus, one write each (NAD 0), the two buses apart');
+        'a color wave: a color a bus, one write each (NAD 0), the two buses apart');
 
     writes.length = 0;
-    lights.carColour();
+    lights.carColor();
     await sleep(300);
     const offs = writes.filter((w) => w[3] === 0 && w[8] === 0);
-    ok(offs.length === 4 && offs.every((w) => w[2] === 0) && lights.state === 'car', 'original colour: every light given back, one write a bus, once more (' + writes.map((w) => w[2] + '/' + w[3]).join() + ')');
+    ok(offs.length === 4 && offs.every((w) => w[2] === 0) && lights.state === 'car', 'original color: every light given back, one write a bus, once more (' + writes.map((w) => w[2] + '/' + w[3]).join() + ')');
     ok(lit[0].concat(lit[1]).every((c) => c.join() === '0,0,0'), 'every light given back');
 
     writes.length = 0;
@@ -296,9 +296,9 @@ ok(Math.round(S.hueOf([0, 0, 255])) === 240 && S.hsv(120, 1, 1).join() === '0,25
     await sleep(120);
     ok(writes.length >= 2 && writes.slice(0, 2).every((w) => w[2] === 0 && w[5] === 0 && w[6] === 0xfe), 'flash: green on every light, one write a bus');
     await sleep(500);
-    ok(lit[0].concat(lit[1]).every((c) => c.join() === '0,0,0'), 'after the flash with the car\'s colour on: given back');
+    ok(lit[0].concat(lit[1]).every((c) => c.join() === '0,0,0'), 'after the flash with the car\'s color on: given back');
 
-    // an overlay with the car's own colour on: only the lights it picks are written, the rest keep the car's colour
+    // an overlay with the car's own color on: only the lights it picks are written, the rest keep the car's color
     writes.length = 0;
     lights.overlay('doors', (l) => l.name === 'Driver front door line', () => ({ rgb: [255, 0, 0], bright: 100 }));
     await until(() => lit[1][2].join() === '254,0,0');
@@ -317,7 +317,7 @@ ok(Math.round(S.hueOf([0, 0, 255])) === 240 && S.hsv(120, 1, 1).join() === '0,25
     ok(nad3.length >= 4 && nad3.every((b, i) => i === 0 || b !== nad3[i - 1]), 'a blink: fully on, then dark, write after write (' + nad3.join() + ')');
     lights.overlay('doors', null); lights.overlay('turn', null);
     await until(() => lit[0].concat(lit[1]).every((c) => c.join() === '0,0,0'));
-    ok(lit[0].concat(lit[1]).every((c) => c.join() === '0,0,0'), 'both taken off with the car\'s colour on: given back');
+    ok(lit[0].concat(lit[1]).every((c) => c.join() === '0,0,0'), 'both taken off with the car\'s color on: given back');
 
     refuse = true; writes.length = 0;
     lights.show(look('solid', { upper: { rgb: [1, 2, 3], bright: 50 } }));
@@ -329,7 +329,7 @@ ok(Math.round(S.hueOf([0, 0, 255])) === 240 && S.hsv(120, 1, 1).join() === '0,25
     lights.show(look('solid', { upper: { rgb: [9, 9, 9], bright: 50 } }));
     await sleep(150);
     refuse = true; asleep = true; writes.length = 0;
-    lights.carColour();
+    lights.carColor();
     await sleep(12500);
     // (a busy machine runs the timers late: wait until the writes have stopped, at most 8 s more, before counting)
     for (let n = -1, i = 0; n !== writes.length && i < 16; i++) { n = writes.length; await sleep(500); }
@@ -338,35 +338,35 @@ ok(Math.round(S.hueOf([0, 0, 255])) === 240 && S.hsv(120, 1, 1).join() === '0,25
     writes.length = 0; await sleep(1500);
     ok(writes.length === 0, 'and nothing after (' + writes.length + ')');
     refuse = false; asleep = false;
-    // carOwn (the car's own open-door warning on a door's lights): given back at once, no colour of ours meanwhile
+    // carOwn (the car's own open-door warning on a door's lights): given back at once, no color of ours meanwhile
     lights.show(look('solid', { upper: { rgb: [0, 0, 255], bright: 80 }, lower: { rgb: [0, 0, 255], bright: 80 } }));
     await sleep(150);
     const door = lights.lights.find((l) => l.bus === 0 && l.nad === 2);
     writes.length = 0;
     lights.carOwn('carDoor', (l) => l === door);
     await sleep(150);
-    const gaveBack = writes.filter((w) => w[0] === 0xda && w[2] === door.nad && w[3] === 0), coloured = writes.filter((w) => w[0] === 0xda && (w[2] === door.nad || w[2] === 0) && w[3] === 1);
-    ok(door && gaveBack.length >= 1 && !coloured.length && lights.at(door) === null, 'carOwn: the light given back at once, no colour of ours on it');
+    const gaveBack = writes.filter((w) => w[0] === 0xda && w[2] === door.nad && w[3] === 0), colored = writes.filter((w) => w[0] === 0xda && (w[2] === door.nad || w[2] === 0) && w[3] === 1);
+    ok(door && gaveBack.length >= 1 && !colored.length && lights.at(door) === null, 'carOwn: the light given back at once, no color of ours on it');
     writes.length = 0;
     lights.carOwn('carDoor', null);
     await sleep(150);
-    ok(writes.some((w) => w[0] === 0xda && (w[2] === door.nad || w[2] === 0) && w[3] === 1), 'carOwn off: our colour on it again');
+    ok(writes.some((w) => w[0] === 0xda && (w[2] === door.nad || w[2] === 0) && w[3] === 1), 'carOwn off: our color on it again');
     lights.stop();
 
-    // control: the driver's look, driving modes, favourites
+    // control: the driver's look, driving modes, favorites
     const values = { follow: true, keep: true, welcome: false, sportPulse: true, nightDim: true, flashAlerts: true }, fns = [];
     const settings = { get: (k) => values[k], set: (k, v) => { values[k] = v; fns.forEach((f) => f(k, v)); }, onChange: (f) => fns.push(f) };
     const shows = [];
-    const fake = { scene: null, overs: {}, show(s) { this.scene = s; shows.push(s); }, carColour() { this.scene = null; shows.push(null); }, dim(f) { this.f = f; }, flash(rgb, ms) { this.flashed = [rgb, ms]; },
+    const fake = { scene: null, overs: {}, show(s) { this.scene = s; shows.push(s); }, carColor() { this.scene = null; shows.push(null); }, dim(f) { this.f = f; }, flash(rgb, ms) { this.flashed = [rgb, ms]; },
         overlay(k, test, at) { if (test) this.overs[k] = { test, at }; else delete this.overs[k]; },
         // (owns: the doors' carOwn as before; ownsBy: every key's, the footwell's among them)
         carOwn(k, test) { this.ownsBy = this.ownsBy || {}; if (test) this.ownsBy[k] = test; else delete this.ownsBy[k]; if (k === 'carDoor') { if (test) this.owns = test; else delete this.owns; } } };
     const amb = new EventEmitter(); amb._m = 'comfort'; amb.mode = () => amb._m;
     const c = new Control({ settings, lights: fake, ambient: amb, log });
     c.start();
-    ok(shows.length === 1 && shows[0] === null, 'start: nothing picked, the car\'s colour');
+    ok(shows.length === 1 && shows[0] === null, 'start: nothing picked, the car\'s color');
     c.setLook({ upper: { rgb: [0, 255, 0], bright: 70 } });
-    ok(values.on === true && fake.scene.upper.rgb.join() === '0,255,0' && fake.scene.lower.rgb.join() === DEFAULT_LOOK.lower.rgb.join(), 'a colour picked: on, the rest of the look kept');
+    ok(values.on === true && fake.scene.upper.rgb.join() === '0,255,0' && fake.scene.lower.rgb.join() === DEFAULT_LOOK.lower.rgb.join(), 'a color picked: on, the rest of the look kept');
     c.setModeLook('sport', look('breathing'));
     amb._m = 'sport'; amb.emit('change');
     ok(fake.scene.kind === 'pulse' && fake.scene.then.kind === 'breathing', 'Sport picked: the pulse, then Sport\'s look');
@@ -376,15 +376,15 @@ ok(Math.round(S.hueOf([0, 0, 255])) === 240 && S.hsv(120, 1, 1).join() === '0,25
     amb._m = 'sport'; amb.emit('change');
     ok(fake.scene.upper.rgb.join() === '0,255,0' && fake.scene.kind !== 'breathing', 'not following: the driver\'s look in Sport too');
     settings.set('follow', true);
-    c.carColour();
+    c.carColor();
     amb._m = 'comfort'; amb.emit('change');
-    ok(fake.scene === null, 'car colour back, Comfort Leave as is: the car\'s colour');
+    ok(fake.scene === null, 'car color back, Comfort Leave as is: the car\'s color');
     c.setLook({ upper: { rgb: [0, 255, 0], bright: 70 } });
     c.setModeLook('comfort', 'original');
-    ok(fake.scene === null && c.modeOriginal('comfort'), 'Comfort on Original colour: BMW\'s colour, the Colour tab\'s colour on');
+    ok(fake.scene === null && c.modeOriginal('comfort'), 'Comfort on Original color: BMW\'s color, the Color tab\'s color on');
     c.setModeLook('comfort', null);
-    ok(fake.scene && fake.scene.upper.rgb.join() === '0,255,0', 'Original colour undone: the Colour tab\'s colour back');
-    c.carColour();
+    ok(fake.scene && fake.scene.upper.rgb.join() === '0,255,0', 'Original color undone: the Color tab\'s color back');
+    c.carColor();
     c.night(true); ok(fake.f === 0.5, 'night: dimmer');
     settings.set('nightDim', false); c.night(true); ok(fake.f === 1, 'night dimming off');
     // #231: off by day, only once the car has said it's day
@@ -401,9 +401,9 @@ ok(Math.round(S.hueOf([0, 0, 255])) === 240 && S.hsv(120, 1, 1).join() === '0,25
     }
 
     for (let i = 0; i < 7; i++) { c.setLook({ upper: { rgb: [i, 0, 0], bright: 50 } }); c.saveFav(); }
-    ok(c.favs().length === 6 && c.favs()[0].upper.rgb[0] === 1, 'favourites: six, the oldest goes');
-    c.useFav(2); ok(c.look().upper.rgb[0] === 3 && values.on, 'a favourite put on');
-    c.dropFav(0); ok(c.favs().length === 5, 'a favourite deleted');
+    ok(c.favs().length === 6 && c.favs()[0].upper.rgb[0] === 1, 'favorites: six, the oldest goes');
+    c.useFav(2); ok(c.look().upper.rgb[0] === 3 && values.on, 'a favorite put on');
+    c.dropFav(0); ok(c.favs().length === 5, 'a favorite deleted');
 
     fs.writeFileSync(process.env.MGU_AMBIENT_FLASH, JSON.stringify({ rgb: [0, 255, 0], ms: 900 }));
     await sleep(700);
@@ -424,7 +424,7 @@ ok(Math.round(S.hueOf([0, 0, 255])) === 240 && S.hsv(120, 1, 1).join() === '0,25
     ok(fake.scene && fake.scene.upper.rgb.join() === '0,0,255', 'someone back in: the look again');
     // the turn signals and the doors over the look, each with its setting
     const pl = (code) => L.place(code);
-    // both off until switched on (a car on Original colour gets no writes from a turn signal or a door)
+    // both off until switched on (a car on Original color gets no writes from a turn signal or a door)
     c.turn('left'); c.doors(['driver front']);
     ok(!fake.overs.turn && !fake.overs.doors, 'Turn signal glow and Open door red: off by default');
     c.turn(null); c.doors([]);
@@ -554,8 +554,8 @@ ok(Math.round(S.hueOf([0, 0, 255])) === 240 && S.hsv(120, 1, 1).join() === '0,25
         await sleep(50);
     }
 
-    // after a blink longer than its renewal (the other lights renewed with the blink's 5 s hold), the still colour is
-    // renewed before those 5 s run out, not 40 s later (the car's own colour in between, #197)
+    // after a blink longer than its renewal (the other lights renewed with the blink's 5 s hold), the still color is
+    // renewed before those 5 s run out, not 40 s later (the car's own color in between, #197)
     {
         let clock = 1e6;
         const hw = [];
@@ -574,14 +574,14 @@ ok(Math.round(S.hueOf([0, 0, 255])) === 240 && S.hsv(120, 1, 1).join() === '0,25
         await sleep(200);
         const end = clock; hw.length = 0;
         for (let i = 0; i < 10; i++) { clock += 500; lc._kick(); await sleep(100); }
-        ok(hw.some((w) => w.on === 1 && w.at - end < 5000), 'after a blink: the still colour renewed before the blink\'s 5 s hold runs out');
+        ok(hw.some((w) => w.on === 1 && w.at - end < 5000), 'after a blink: the still color renewed before the blink\'s 5 s hold runs out');
         lc.stop();
         await sleep(50);
     }
 
-    // #264: upper and lower in two colours. Once they're on, a renewal (every 40 s) and the once-more after it never
-    // put one zone's colour on the other's lights (the bus-wide NAD 0 write did: the upper lights flashed the lower
-    // colour until their own writes came); a colour change still goes out with NAD 0 first
+    // #264: upper and lower in two colors. Once they're on, a renewal (every 40 s) and the once-more after it never
+    // put one zone's color on the other's lights (the bus-wide NAD 0 write did: the upper lights flashed the lower
+    // color until their own writes came); a color change still goes out with NAD 0 first
     {
         let clock = 2e6;
         const BUS2 = [[0x0f, 0x0c], [0x15, 0x01, 0x05, 0x13]], shown = BUS2.map((b) => b.map(() => null)), log2 = [];
@@ -610,30 +610,30 @@ ok(Math.round(S.hueOf([0, 0, 255])) === 240 && S.hsv(120, 1, 1).join() === '0,25
         const w0 = lc.writes;
         lc.show(blueGreen);
         for (let i = 0; i < 20; i++) { await sleep(10); clock += 100; lc._kick(); }
-        ok(lc.writes > w0 && lc.lights.every((l) => shown[l.bus][l.nad - 1] === want(l)), 'two colours: every light shows its own');
+        ok(lc.writes > w0 && lc.lights.every((l) => shown[l.bus][l.nad - 1] === want(l)), 'two colors: every light shows its own');
         after = true;
         const w1 = lc.writes;
         for (let i = 0; i < 40; i++) { clock += 5000; lc._kick(); await sleep(15); }      // 200 s: five renewals
         ok(lc.writes > w1 + 4, 'renewed meanwhile (' + (lc.writes - w1) + ' writes)');
-        ok(wrong === 0 && nad0 === 0, 'renewals and once-mores: no light shows the other zone\'s colour, no bus-wide write (' + wrong + ' wrong: ' + log2.slice(0, 3).join(', ') + ')');
+        ok(wrong === 0 && nad0 === 0, 'renewals and once-mores: no light shows the other zone\'s color, no bus-wide write (' + wrong + ' wrong: ' + log2.slice(0, 3).join(', ') + ')');
         after = false; nad0 = 0;
         const n0 = [];
         const orig = zdiag.physical; zdiag.physical = async (t, sid, data) => { if (sid === 0x2e) n0.push(data[2]); return orig(t, sid, data); };
         lc.show({ kind: 'solid', upper: { rgb: [255, 0, 0], bright: 80 }, lower: { rgb: [255, 255, 0], bright: 80 } });
         for (let i = 0; i < 20; i++) { await sleep(10); clock += 100; lc._kick(); }
-        ok(n0.indexOf(0) >= 0 && lc.lights.every((l) => shown[l.bus][l.nad - 1] === want(l)), 'a new colour: still a bus-wide write (NAD 0) where most lights take it, then every light its own');
+        ok(n0.indexOf(0) >= 0 && lc.lights.every((l) => shown[l.bus][l.nad - 1] === want(l)), 'a new color: still a bus-wide write (NAD 0) where most lights take it, then every light its own');
         lc.stop();
         await sleep(30);
     }
 
-    // decorWith (#140): the decor lights with the upper colour (default) or the lower one, as BMW groups them
+    // decorWith (#140): the decor lights with the upper color (default) or the lower one, as BMW groups them
     {
         const sc = { kind: 'solid', upper: { rgb: [255, 0, 0], bright: 80 }, lower: { rgb: [0, 0, 255], bright: 40 } };
         const decor = { name: 'Driver front door decor', part: 'upper' }, line = { name: 'Driver front door line', part: 'upper' };
         const dash = { name: 'Dash decor passenger', part: 'upper' }, foot = { name: 'Footwell driver front', part: 'lower' };
         ok(S.lightAt(sc, decor, 0).rgb[0] === 255, 'decor: upper by default');
         S.setDecor('lower');
-        ok(S.lightAt(sc, decor, 0).rgb[2] === 255 && S.lightAt(sc, decor, 0).bright === 40, 'decorWith lower: door decor takes the lower colour');
+        ok(S.lightAt(sc, decor, 0).rgb[2] === 255 && S.lightAt(sc, decor, 0).bright === 40, 'decorWith lower: door decor takes the lower color');
         ok(S.lightAt(sc, dash, 0).rgb[2] === 255, 'decorWith lower: dash decor too');
         ok(S.lightAt(sc, line, 0).rgb[0] === 255, 'decorWith lower: the door line stays upper');
         ok(S.lightAt(sc, foot, 0).rgb[2] === 255, 'a footwell stays lower');

@@ -6,7 +6,7 @@
  * phonehome.js). So this serves on 127.0.0.1:PORT only:
  *   GET  /ba/status           lights, the scene on, the Bass tap, recent log lines
  *   POST /ba/look?kind=k[&speed=1..3]   put an animation on (as tapping it on the Animations page)
- *   POST /ba/off              the car's own colour back
+ *   POST /ba/off              the car's own color back
  *   POST /ba/test[?ms=8000]   every animation in turn for ms each, then the look from before back; GET /ba/test: results
  * Localhost only. Node 8 syntax.
  */
@@ -99,7 +99,7 @@ class Remote {
             t.error = String(e && e.stack || e);
         } finally {
             if (before.on) control.setLook(before.look);
-            else { control.settings.set('look', before.look); control.carColour(); }
+            else { control.settings.set('look', before.look); control.carColor(); }
             t.done = true; t.ended = new Date().toISOString();
             log.info('remote: test done, the look from before back');
         }
@@ -126,7 +126,7 @@ class Remote {
                     this.o.control.setLook(patch);
                     return send(res, 200, { ok: true, look: this.o.control.look() });
                 }
-                if (p === '/ba/off') { this.o.control.carColour(); return send(res, 200, { ok: true }); }
+                if (p === '/ba/off') { this.o.control.carColor(); return send(res, 200, { ok: true }); }
                 if (p === '/ba/test') {
                     if (this.test && !this.test.done) return send(res, 409, { error: 'a test is running' });
                     const ms = Math.max(3000, Math.min(30000, Number(u.query.ms) || 8000));

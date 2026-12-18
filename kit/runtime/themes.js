@@ -17,7 +17,7 @@ const THEMES = {
         hotRamp: ['#7a0010', '#b00016', '#e1001a', '#ff2030', '#ff5a64'],
     },
     m_tricolour: {
-        name: 'M Tricolour',
+        name: 'M Tricolor',
         bg: '#04060a', panelTop: '#141a24', panelBottom: '#0a0d13', panelEdge: '#242c39',
         tab: '#e6e6e6', track: '#1b212b', tick: '#4c5666', text: '#f4f7fb', dim: '#8a95a6',
         accent: '#f4f7fb', accent2: '#81c4ff', ok: '#f4f7fb', warn: '#ffb020', crit: '#ef2b2d', cold: '#7fd1ff',

@@ -1,6 +1,6 @@
 'use strict';
 // Ambient config (apps/bass_ambient/others.js): IterioDev's Comfort tool counts as writing the lights only while its
-// control socket is there (a socket, not any file) AND its own ambient colour or drive-mode colours are on in its
+// control socket is there (a socket, not any file) AND its own ambient color or drive-mode colors are on in its
 // data.json (unreadable settings: stand aside, as before). Comfort for the Seats app alone leaves the lights to us.
 // Said once each way in the log, with a change event each time.
 //   node kit/tools/test_ambient_others.js
@@ -38,18 +38,18 @@ const server = net.createServer().listen(sock, () => {
     ambient({ on: false, rgb: [254, 0, 0], modes: { on: false, rgb: {} } });
     o.check();
     ok(o.comfort === false && changes === 0, 'seats only (its ambient off): lights stay ours');
-    // its own colour on: stand aside, said once
+    // its own color on: stand aside, said once
     ambient({ on: true, rgb: [0, 0, 254], modes: { on: false } });
     o.check(); o.check();
-    ok(o.comfort === true && changes === 1 && warns().length === 1 && /writes the ambient lights/.test(warns()[0]), 'its colour on: stand aside, said once');
+    ok(o.comfort === true && changes === 1 && warns().length === 1 && /writes the ambient lights/.test(warns()[0]), 'its color on: stand aside, said once');
     // off again: ours again
     ambient({ on: false, modes: { on: false } });
     o.check();
-    ok(o.comfort === false && changes === 2 && /no longer writes the ambient lights/.test(said[said.length - 1]), 'its colour off: ours again');
-    // its drive-mode colours on: stand aside
+    ok(o.comfort === false && changes === 2 && /no longer writes the ambient lights/.test(said[said.length - 1]), 'its color off: ours again');
+    // its drive-mode colors on: stand aside
     ambient({ on: false, modes: { on: true, rgb: { 1: [0, 254, 0] } } });
     o.check();
-    ok(o.comfort === true && changes === 3, 'its drive-mode colours on: stand aside');
+    ok(o.comfort === true && changes === 3, 'its drive-mode colors on: stand aside');
     // unreadable settings: stand aside as before
     fs.writeFileSync(data, '{not json');
     o.check();

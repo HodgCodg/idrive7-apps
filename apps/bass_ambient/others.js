@@ -2,8 +2,8 @@
 /**
  * others.js - another ambient light app's service running beside this app. IterioDev's Comfort tool (the service
  * behind his Ambient Light and Seats apps, github.com/IterioDev/car-apps) writes the same light modules through the
- * body controller, with its own colours every 2 minutes - but only while its own ambient colour or its drive-mode
- * colours are on (its data.json "ambient": on / modes.on). Its control socket is there exactly while it runs (systemd
+ * body controller, with its own colors every 2 minutes - but only while its own ambient color or its drive-mode
+ * colors are on (its data.json "ambient": on / modes.on). Its control socket is there exactly while it runs (systemd
  * RuntimeDirectory), and apps can see it (his apps connect to it).
  *
  * Comfort running for the seats alone (its ambient off) leaves the lights to this app: o.comfort is true only while
@@ -32,7 +32,7 @@ class Others extends EventEmitter {
 
     stop() { clearInterval(this._timer); }
 
-    /** Comfort's ambient: true (on: its colour or its drive-mode colours), false (off), null (cannot be read) */
+    /** Comfort's ambient: true (on: its color or its drive-mode colors), false (off), null (cannot be read) */
     static lightsOn() {
         try {
             const a = JSON.parse(fs.readFileSync(COMFORT_DATA, 'utf8')).ambient;
@@ -56,7 +56,7 @@ class Others extends EventEmitter {
         if (this.log) {
             if (on) this.log.warn(lights === null
                 ? 'IterioDev\'s Comfort tool is running and its settings cannot be read: it may write the ambient lights too, so this app stands aside'
-                : 'IterioDev\'s Comfort tool writes the ambient lights (its own colour or its drive-mode colours are on), so the colours jump between the two apps');
+                : 'IterioDev\'s Comfort tool writes the ambient lights (its own color or its drive-mode colors are on), so the colors jump between the two apps');
             else this.log.info('IterioDev\'s Comfort tool no longer writes the ambient lights');
         }
         this.emit('change');

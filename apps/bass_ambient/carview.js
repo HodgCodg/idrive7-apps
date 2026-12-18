@@ -5,13 +5,13 @@
  * ambient lights glowing inside at their places. Only the cabin: from the windscreen's foot to the rear window's, with
  * its dash, steering wheel, console, seats and door cards, so the lights' places read.
  *
- *   drawCarView(cv, t, box, lights, colourOf, opts)
- *     box       { x, y, w, h }: the car fits its height, centred
+ *   drawCarView(cv, t, box, lights, colorOf, opts)
+ *     box       { x, y, w, h }: the car fits its height, centered
  *     lights    [{ part, x, y, x2, y2, fault }] (lin.js), x 0..1 across from the driver's side, y 0..1 from the dash
- *     colourOf  (light) -> { rgb, bright } | null (null: the car's own colour, drawn dim grey)
+ *     colorOf  (light) -> { rgb, bright } | null (null: the car's own color, drawn dim gray)
  *     opts      { rhd (the driver on the right), pitch (0 straight above .. MAX_PITCH, degrees), roll (-MAX_ROLL .. MAX_ROLL) }
  *
- * The car in metres: x forward, y to the left, z up, the middle at 0. Lines nearer the eye are brighter.
+ * The car in meters: x forward, y to the left, z up, the middle at 0. Lines nearer the eye are brighter.
  */
 const L = 2.3, W = 0.92;
 const MAX_PITCH = 55, MAX_ROLL = 40;
@@ -95,7 +95,7 @@ const INSIDE = (() => {
     const SEAT = [62, 68, 80, 255], BACK = [72, 78, 92, 255], HEAD = [82, 88, 102, 255], TRIM = [44, 48, 57, 255];
     const out = [];
     out.push([h(1.1, 0.78, 0.86, -0.86, 0.9), TRIM]);                                     // the dash's top
-    out.push([[[0.98, 0.16, 0.94], [0.98, -0.16, 0.94], [1.02, -0.16, 1.1], [1.02, 0.16, 1.1]], [20, 24, 30, 255]]);   // the centre screen
+    out.push([[[0.98, 0.16, 0.94], [0.98, -0.16, 0.94], [1.02, -0.16, 1.1], [1.02, 0.16, 1.1]], [20, 24, 30, 255]]);   // the center screen
     out.push([h(0.93, 0.8, SEATS[0] + 0.2, SEATS[0] - 0.2, 0.97), [20, 24, 30, 255]]);  // the instruments' hood
     out.push([h(0.9, -0.62, 0.11, -0.11, 0.6), TRIM]);                                    // the console
     out.push([h(-0.18, -0.6, 0.12, -0.12, 0.7), SEAT]);                                    // its armrest
@@ -121,7 +121,7 @@ function viewer(pitchDeg, rollDeg) {
     };
 }
 
-/** The cabin's light at fx across, fy from the dash, in metres: upper ones at the dash and the doors' tops, lower ones at the floor. */
+/** The cabin's light at fx across, fy from the dash, in meters: upper ones at the dash and the doors' tops, lower ones at the floor. */
 function lightPoint(fx, fy, part) {
     return [1.25 - fy * 2.9, (0.5 - fx) * 2 * W * 0.86, part === 'upper' ? (fy < 0.2 ? 0.98 : 0.92) : 0.38];
 }
@@ -130,7 +130,7 @@ const glow = (rgb, bright, a) => { const f = 0.25 + 0.75 * Math.max(0, Math.min(
 const COL = { inside: [140, 148, 160], sill: [210, 216, 224], body: [236, 240, 246], edge: [236, 240, 246], mesh: [150, 158, 170], glass: [140, 182, 225], wheel: [190, 196, 204], lamp: [255, 255, 255], tail: [255, 50, 60] };
 const WID = { inside: 1.2, sill: 1.6, body: 2, edge: 1.8, mesh: 1, glass: 1.6, wheel: 1.6, lamp: 3, tail: 3 };
 
-function drawCarView(cv, t, box, lights, colourOf, opts) {
+function drawCarView(cv, t, box, lights, colorOf, opts) {
     const o = opts || {};
     const pitch = Math.max(0, Math.min(MAX_PITCH, o.pitch || 0)), roll = Math.max(-MAX_ROLL, Math.min(MAX_ROLL, o.roll || 0));
     const pr = viewer(pitch, o.rhd ? -roll : roll);
@@ -150,7 +150,7 @@ function drawCarView(cv, t, box, lights, colourOf, opts) {
     segs.forEach(([a, b]) => { d0 = Math.min(d0, a[2], b[2]); d1 = Math.max(d1, a[2], b[2]); });
     segs.sort((a, b) => (a[0][2] + a[1][2]) - (b[0][2] + b[1][2]));
     const near = (d) => (d - d0) / Math.max(1e-6, d1 - d0);
-    // the lights: an upper one a bright strip in a soft spread of its colour; a lower one a pool of light on the floor
+    // the lights: an upper one a bright strip in a soft spread of its color; a lower one a pool of light on the floor
     // round it (where a footwell or a door pocket lights), the lamp itself a dot in the middle
     const drawLights = () => {
         const pool = (l, c) => {
@@ -163,7 +163,7 @@ function drawCarView(cv, t, box, lights, colourOf, opts) {
             return S([x, y, z]);
         };
         lights.forEach((l) => {
-            const c = colourOf(l), rgb = c ? c.rgb : [90, 96, 104], br = c ? c.bright : 30;
+            const c = colorOf(l), rgb = c ? c.rgb : [90, 96, 104], br = c ? c.bright : 30;
             if (c && br <= 0) return;
             if (l.x2 != null) {
                 const a = S(lightPoint(l.x, l.y, l.part)), b = S(lightPoint(l.x2, l.y2, l.part));

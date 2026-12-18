@@ -7,9 +7,9 @@
  *          later): 26 records of 10 bytes - location, blue, green, red, brightness, white, short circuit,
  *          over-temperature, open load, internal fault; an empty record has location FF.
  *   write  2E DA5E (bus 1) / 2E E3D1 (bus 2): NAD (the record's place, 1-based), on 1 / off 0, brightness
- *          0-100, red, green, blue, seconds 0-254. The module shows the colour for that long, then the car's own
- *          colour again; off (all 0) gives the car's colour at once. A colour byte FF means "no change", so
- *          colours stop at FE.
+ *          0-100, red, green, blue, seconds 0-254. The module shows the color for that long, then the car's own
+ *          color again; off (all 0) gives the car's color at once. A color byte FF means "no change", so
+ *          colors stop at FE.
  */
 const BDC = 0x40;
 const BUSES = [
@@ -34,11 +34,11 @@ const PLACES = {
     0x10: ['Passenger rear door line', 'upper', 0.94, 0.54, 0.94, 0.74], 0x11: ['Passenger rear door decor', 'upper', 0.92, 0.56, 0.92, 0.72],
     0x12: ['Passenger rear door pocket', 'lower', 0.91, 0.72],
     0x13: ['Dash line driver', 'upper', 0.10, 0.15, 0.37, 0.15], 0x14: ['Dash decor driver', 'upper', 0.10, 0.17, 0.37, 0.17],
-    0x15: ['Dash line centre', 'upper', 0.39, 0.15, 0.61, 0.15], 0x16: ['Dash decor centre', 'upper', 0.39, 0.17, 0.61, 0.17],
+    0x15: ['Dash line center', 'upper', 0.39, 0.15, 0.61, 0.15], 0x16: ['Dash decor center', 'upper', 0.39, 0.17, 0.61, 0.17],
     0x17: ['Dash line passenger', 'upper', 0.63, 0.15, 0.90, 0.15], 0x18: ['Dash decor passenger', 'upper', 0.63, 0.17, 0.90, 0.17],
     0x19: ['B-pillar driver', 'upper', 0.05, 0.50], 0x1a: ['B-pillar passenger', 'upper', 0.95, 0.50],
     0x1b: ['Driver seat back', 'lower', 0.30, 0.47], 0x1c: ['Passenger seat back', 'lower', 0.70, 0.47],
-    0x1d: ['Centre stack tray', 'lower', 0.50, 0.22], 0x1e: ['Console tray', 'lower', 0.50, 0.42],
+    0x1d: ['Center stack tray', 'lower', 0.50, 0.22], 0x1e: ['Console tray', 'lower', 0.50, 0.42],
     0x1f: ['Gear selector left', 'lower', 0.46, 0.33], 0x20: ['Gear selector right', 'lower', 0.54, 0.33],
     0x21: ['Driver rear door handle', 'lower', 0.09, 0.64], 0x22: ['Passenger rear door handle', 'lower', 0.91, 0.64],
     0x2b: ['Console line driver front', 'upper', 0.44, 0.24, 0.44, 0.40], 0x2c: ['Console line driver rear', 'upper', 0.44, 0.42, 0.44, 0.52],
@@ -64,14 +64,14 @@ const PLACES = {
 
 // BDC_G11 (G30, G11, G01 ...: body module index 0F2050) numbers the doors and the dash by height, not by kind
 // (TAB_INNENLICHT_VERBAUORT_LIN): 0x0A / 0x11 a rear door's bottom strip, 0x14 / 0x16 / 0x18 the dash's bottom
-// strips are BMW's lower lights there, where BDC_G05's are decor lines (#182: the lower colour missed them)
+// strips are BMW's lower lights there, where BDC_G05's are decor lines (#182: the lower color missed them)
 const G11 = {
     0x05: ['Driver front door top', 'upper'], 0x06: ['Driver front door middle', 'upper'], 0x07: ['Driver front door bottom', 'lower'],
     0x09: ['Driver rear door top', 'upper'], 0x0a: ['Driver rear door bottom', 'lower'],
     0x0c: ['Passenger front door top', 'upper'], 0x0d: ['Passenger front door middle', 'upper'], 0x0e: ['Passenger front door bottom', 'lower'],
     0x10: ['Passenger rear door top', 'upper'], 0x11: ['Passenger rear door bottom', 'lower'],
-    0x13: ['Dash top driver', 'upper'], 0x14: ['Dash bottom driver', 'lower'], 0x15: ['Dash top centre', 'upper'],
-    0x16: ['Dash bottom centre', 'lower'], 0x17: ['Dash top passenger', 'upper'], 0x18: ['Dash bottom passenger', 'lower'],
+    0x13: ['Dash top driver', 'upper'], 0x14: ['Dash bottom driver', 'lower'], 0x15: ['Dash top center', 'upper'],
+    0x16: ['Dash bottom center', 'lower'], 0x17: ['Dash top passenger', 'upper'], 0x18: ['Dash bottom passenger', 'lower'],
 };
 const BDC_G11 = '0F2050';
 
@@ -101,12 +101,12 @@ function parseStatus(bus, uds, kind) {
 
 const byte = (v) => Math.max(0, Math.min(0xfe, Math.round(v)));
 
-/** The write that shows rgb [r, g, b] (0-255) at brightness 0-100 on one module for secs seconds (after it, the car's colour). */
+/** The write that shows rgb [r, g, b] (0-255) at brightness 0-100 on one module for secs seconds (after it, the car's color). */
 function writeFrame(bus, nad, rgb, bright, secs) {
     return BUSES[bus].write.concat([nad, 1, Math.max(0, Math.min(100, Math.round(bright))), byte(rgb[0]), byte(rgb[1]), byte(rgb[2]), Math.max(1, Math.min(254, Math.round(secs)))]);
 }
 
-/** The write that gives one module back to the car's own colour at once. */
+/** The write that gives one module back to the car's own color at once. */
 function releaseFrame(bus, nad) { return BUSES[bus].write.concat([nad, 0, 0, 0, 0, 0, 0]); }
 
 // A G20's 19 lights, for the picture before the car has answered (and the preview on the PC)

@@ -1,5 +1,5 @@
 'use strict';
-// Bass Ambient (apps/bass_ambient): the Bass scene follows the level, flashes the lower colour on a kick; bass.js routes
+// Bass Ambient (apps/bass_ambient): the Bass scene follows the level, flashes the lower color on a kick; bass.js routes
 // the playing media source to the song-recognition sink, reads the tap's socket, undoes a route that took the music
 // off the speakers, and disconnects only its own connection. Node 8 syntax.
 //   node kit/tools/test_bass_ambient.js
@@ -14,7 +14,7 @@ const log = { info() {}, warn() {} };
 
 // the scene
 const scene = { kind: 'bass', speed: 2, upper: { rgb: [0, 0, 255], bright: 100 }, lower: { rgb: [255, 0, 0], bright: 80 } };
-const up = { part: 'upper', name: 'Dash line centre', y: 0.15 }, low = { part: 'lower', name: 'Footwell driver front', y: 0.2 };
+const up = { part: 'upper', name: 'Dash line center', y: 0.15 }, low = { part: 'lower', name: 'Footwell driver front', y: 0.2 };
 let b = { level: 0, beat: 0 };
 S.setBass(() => b);
 ok(S.KINDS.indexOf('bass') >= 0 && S.moves(scene) && S.NAMES.bass === 'Bass', 'bass is a moving kind with a name');
@@ -22,9 +22,9 @@ ok(S.lightAt(scene, up, 0).bright === 15, 'silence: the floor (15% at Normal)');
 b = { level: 1, beat: 0 };
 ok(S.lightAt(scene, up, 0).bright === 100 && S.lightAt(scene, low, 0).bright === 80, 'full bass: each light its own brightness');
 b = { level: 0.5, beat: 1 };
-ok(String(S.lightAt(scene, up, 0).rgb) === '255,0,0' && String(S.lightAt(scene, low, 0).rgb) === '255,0,0', 'a kick: the upper lights take the lower colour');
+ok(String(S.lightAt(scene, up, 0).rgb) === '255,0,0' && String(S.lightAt(scene, low, 0).rgb) === '255,0,0', 'a kick: the upper lights take the lower color');
 b = { level: 0.5, beat: 0 };
-ok(String(S.lightAt(scene, up, 0).rgb) === '0,0,255', 'no kick: the upper colour');
+ok(String(S.lightAt(scene, up, 0).rgb) === '0,0,255', 'no kick: the upper color');
 ok(S.lightAt(Object.assign({}, scene, { speed: 3 }), up, 0).bright < S.lightAt(Object.assign({}, scene, { speed: 1 }), up, 0).bright, 'Fast goes darker between hits than Slow');
 S.setBass(null);
 ok(S.lightAt(scene, up, 0).bright === 15, 'no level source: the floor');
