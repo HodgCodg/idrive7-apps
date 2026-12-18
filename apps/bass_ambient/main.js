@@ -23,7 +23,7 @@ const G = require('./kit/gauges');
 const { withAlpha } = require('./kit/canvas');
 const { Diag } = require('./kit/diag');
 const Car = require('./kit/car');
-const { watchPower } = require('./condition');
+const { watchPower } = require('./kit/condition');
 const { Ambient, SLOTS } = require('./ambient');
 const { Lights } = require('./lights');
 const { Control } = require('./control');
@@ -41,7 +41,6 @@ const { drawCarView, MAX_PITCH, MAX_ROLL } = require('./carview');
 const { sample } = require('./lin');
 const S = require('./scenes');
 const { Bass } = require('./bass');
-const { segment } = require('./compat');
 
 const W = 1600, H = 520;
 const TABS = ['Colour', 'Animations', 'Driving modes', 'Favourites'];
@@ -480,7 +479,7 @@ mgu.run({
                 cv.text(d, 284, y + 32, 20, on ? t.text : t.dim);
             });
             cv.text('Speed', 44, 470, 20, t.dim);
-            (G.segment || segment)(cv, t, 120, 440, 436, 48, [[1, 'Slow'], [2, 'Normal'], [3, 'Fast']]
+            G.segment(cv, t, 120, 440, 436, 48, [[1, 'Slow'], [2, 'Normal'], [3, 'Fast']]
                 .map(([v, n]) => ({ label: n, run: () => { setLook({ speed: v }); return redraw(); }, on: (l.speed || 2) === v, key: 'sp-' + v })));
 
             G.panel(cv, t, 678, 44, 898, 468, editing ? MODE_NAMES[editing] + ' will look' : 'In the car');

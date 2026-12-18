@@ -70,7 +70,7 @@ async function main(){
   assert(cv.textWidth(fitted,22)<=190,'localized truncated text must fit');
   assert.strictEqual(t('FAULTS'),'故障');
   const G=require(path.join(kit,'gauges')),theme=require(path.join(kit,'themes')).theme('m_tricolour');
-  const labels=[],mock={w:1600,fillRect:()=>{},gradientRect:()=>{},textWidth:()=>50,text:(s)=>labels.push(s)};
+  const labels=[],mock={w:1600,fillRect:()=>{},gradientRect:()=>{},roundRect:()=>{},strokeRoundRect:()=>{},card:()=>{},textWidth:()=>50,text:(s)=>labels.push(s)};
   G.frame(mock,theme,['History','Faults'],0,[]);
   assert(labels.includes('历史')&&labels.includes('故障'),'translate heading context before uppercasing');
  }
@@ -92,7 +92,7 @@ async function main(){
    ['dtc_scanner','Fault Scanner',['Faults  1/2','Check Control','Control units','Settings'],[demo]],
    ['dyno','Virtual Dyno',['Virtual dyno','Saved runs','Settings'],[demo]],
    ['edrive hybrid','eDrive',['Range','Energy','Battery','Charge log','Diagnostic','Settings'],[demo]],
-   ['edrive 12 V','eDrive',['12 V battery','Diagnostic','Settings'],[demo]],
+   ['edrive 12 V','eDrive',['12 V battery','History','Diagnostic','Settings'],[demo]],
    ['gforce','G-Force',['G-force','Records','Settings'],[demo]],
    ['live_adjustments BM3+xDrive','Engine Config',['Exhaust Flap','Engine Map','Burbles','Active Sound','xDrive','Settings'],[sim]],
    ['live_adjustments MHD','Engine Config',['Exhaust Flap','Engine Map','Max Cooling','Settings'],[sim]],

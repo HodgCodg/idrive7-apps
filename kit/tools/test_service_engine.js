@@ -21,7 +21,7 @@ const realDiag = require(path.join(KIT, 'diag'));
 
 global.setInterval = () => 0;
 // the engine unit's replies by DID (data after the DID, hex); anything else: no reply
-const REPLIES = {
+let REPLIES = {
     '411A': '80 00 74 00 00 07 CF 80 00',    // oil life 64 % (hours), 58 % (fuel); 512 000 s = 142.2 h on this oil
     '4404': '03 0F',                         // 7830 km on this oil
     '4163': '00 00 00 00 01 9C 00 00 49 70', // spark plugs: 41 200 km left, 18 800 km driven
@@ -46,10 +46,13 @@ const stubs = {
 const load = Module._load;
 Module._load = function (req, parent, isMain) {
     if (stubs[req]) return stubs[req];
+    // kit/readonly-diag.js (the app's read link) takes its Diag from ./diag beside it: the same stand-in
+    if (req === './diag' && parent && parent.filename && parent.filename.indexOf(KIT) === 0) return stubs['./kit/diag'];
     if (req.startsWith('./kit/')) return load.call(this, path.join(KIT, req.slice(6)), parent, isMain);
     return load.call(this, req, parent, isMain);
 };
-const flush = async () => { for (let i = 0; i < 40; i++) await new Promise((r) => setImmediate(r)); };
+// (the reads go through the read-only link, which paces them 25 ms apart: give a page's reads real time)
+const flush = async () => { await new Promise((r) => setTimeout(r, 700)); for (let i = 0; i < 40; i++) await new Promise((r) => setImmediate(r)); };
 
 (async () => {
     const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'service-'));
@@ -61,7 +64,7 @@ const flush = async () => { for (let i = 0; i < 40; i++) await new Promise((r) =
         const texts = [];
         let frame = null, tab = null, last = null;
         const ctx = {
-            ui: { onClick() {}, text() {}, image: async () => {}, onVisible() {}, onFocus() {} },
+            ui: { onClick() {}, text() {}, image: async () => {}, onVisible() {}, onFocus() {}, isVisible: () => true },
             settings: { get: (k) => S[k], onChange() {} },
             log: { info() {}, warn() {}, error() {}, debug() {} }, spec: SPEC, dataDir: dir,
             signals: { watch: () => Promise.resolve({}), call: () => Promise.reject(new Error('no')) },
@@ -80,7 +83,7 @@ const flush = async () => { for (let i = 0; i < 40; i++) await new Promise((r) =
         const draw = async () => { await frame(); await flush(); await frame(); return texts.slice(); };
         // the tabs: Service, Engine (Diagnostics only with its setting)
         let t = await draw();
-        assert(t.includes('SERVICE') && t.includes('ENGINE') && !t.includes('DIAGNOSTICS'), 'tabs: ' + t.join(' | '));
+        assert(t.includes('Service') && t.includes('Engine') && !t.includes('Diagnostics'), 'tabs: ' + t.join(' | '));
         sent = [];
         await tab(1);
         t = await draw();
@@ -96,9 +99,33 @@ const flush = async () => { for (let i = 0; i < 40; i++) await new Promise((r) =
         S.diagPage = true;
         await tab(2);
         t = await draw();
-        assert(t.includes('DIAGNOSTICS'), 'Diagnostics after Engine');
+        assert(t.includes('Diagnostics'), 'Diagnostics after Engine');
         void last;
-        console.log('Service Engine page checks passed (decoded values, -- for a missing one, read-only, once a minute, tabs).');
+
+        // a B47 / B57 diesel (DDE D83BX7C0 by its SGBD index): the particulate filter's values, a regeneration likely
+        // running while it is hotter than 500 °C before the filter
+        REPLIES = {
+            'F150': '0F 1F E8 01',
+            '44BE': '04 A8',          // 1192 x 0.01525902 = 18.2 g soot
+            '44BD': '0A 96',          // 2710 -> 41.4 g ash
+            '4502': '45 06',          // 17670 x 0.03128099 - 50 = 502.7 °C
+            '44B8': '00 D6',          // 214 regenerations
+            '44BF': '00 04 5D 30',    // 286 000 m -> 286 km
+            '44C7': '02 00',          // every 512 km
+        };
+        delete require.cache[require.resolve(MAIN)];
+        require(MAIN);
+        S.diagPage = false;
+        await app.start(ctx);
+        await flush();
+        sent = [];
+        await tab(1);
+        t = await draw();
+        ['18.2 g', '41.4 g', '503 °C', '214', '286 km', '512 km', 'Likely running', 'Soot', 'Distance']
+            .forEach((x) => assert(t.includes(x), x + ' on a diesel\'s Engine page: ' + t.join(' | ')));
+        assert(!t.includes('SPARK PLUGS: LEFT'), 'no spark plugs on a diesel');
+        assert(!sent.some((r) => r[2] === 0x41 && r[3] === 0x1A), 'no petrol identifiers asked of a diesel unit');
+        console.log('Service Engine page checks passed (decoded values, -- for a missing one, read-only, once a minute, tabs, a diesel\'s filter).');
     } finally {
         fs.rmSync(dir, { recursive: true, force: true });
     }

@@ -17,7 +17,7 @@ import gzip, json, os, re, shutil, sys, tarfile, tempfile, uuid
 from xml.sax.saxutils import escape
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pack_data  # noqa: E402
-from localize import unicode_resources, localize_spec, load_locale, languages, credit, credit_name, normalize_language
+from localize import unicode_resources, localize_spec, load_locale, languages, credit, credit_name, normalize_language, discover_hmi_locales, text as localize_text
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
@@ -34,6 +34,10 @@ LANGS = ['ar_AE', 'cs_CZ', 'da_DK', 'de_DE', 'el_GR', 'en_GB', 'en_US', 'es_ES',
 NATIVE = ['certmgr', 'codings', 'ecu', 'nare_logging', 'necemapaths', 'personalization',
           'smrf-native-cpp', 'someip', 'wscpp-client']
 
+# The cluster's shown time, for the car's time zone (kit/runtime/carclock.js).
+CLOCK_IFACE, CLOCK_FIELD = 'de.bmw.infotainment.KombiIF', 'statusShowTimeDate'
+# the controller for every app, for a head unit whose HMI has no controller gate (kit/runtime/display.js frontCcu)
+CCU_IFACE, CCU_FIELD = 'de.bmw.infotainment.controlelements.FrontCCU', 'statusRotaryEncoderState'
 # Platform proxies every OAP app needs (same set BMW's apps declare).
 PLATFORM_PROXIES = {
     "de.bmw.infotainment.hmi.entrypoint.EntryPoint": "*",
@@ -61,6 +65,18 @@ PLATFORM_PROXIES = {
     "de.bmw.infotainment.telematic.oap.WakeUpOnDemand": {"instances": ["${userId}"], "methods": ["registerParticipant", "unregisterParticipant"]},
     "de.bmw.infotainment.telematic.oap.WodControl": {"instances": "${userId}", "methods": ["offerService", "stopOfferingService"]},
     "de.bmw.infotainment.telematic.oapcontroller.OAPController": "*",
+    # iDrive 8's platform interfaces: an oap-sdk from an iDrive 8 unit (MainApp-21) builds its RHMI, resources and
+    # entry point on these and stops when their files are missing from the app's someipInterfaces (issue #152).
+    # Both units' catalogs have them (as the MGU Store's own app lists them).
+    "de.bmw.infotainment.hmi.entrypoint2.EntryPoint2": "*",
+    "de.bmw.infotainment.hmi.entrypoint2.EntryPointManager2": "*",
+    "de.bmw.infotainment.hmi.remote2.RemoteHmi2": "*",
+    "de.bmw.infotainment.hmi.remote2.RemoteHmiApplication2": "*",
+    "de.bmw.infotainment.hmi.resourcemanagement2.ResourceManager2": "*",
+    "de.bmw.infotainment.hmi.resourcemanagement2.ResourceBundle2": "*",
+    "de.bmw.infotainment.hmi.resourcemanagement2.StringBundle2": "*",
+    "de.bmw.infotainment.hmi.usecasemanagement.UseCaseContext": "*",
+    "de.bmw.infotainment.telematic.oap.PrivateEntryPoint2": {"instances": ["${userId}"], "methods": ["genericMethod"]},
     "de.bmw.infotainment.telematic.provisioning.Provisioning": {
         "broadcasts": ["provisioningDataJSON"], "instances": "1", "methods": ["getValueJSON", "setFilterForProvisioningData"]},
     "de.bmw.infotainment.vehicle.Vehicle": {"attributes": {"statusNewCurrentUnitsStatusExt": "rs"}, "instances": "1"},
@@ -93,6 +109,35 @@ WIDGETS = {
     'scroll':    ('label', 'LT_ScrollLabel_UnlimitedRow_TextDyn', {2: 1, 3: 1}),
     'laptimer':  ('label', 'LT_Label_Laptimer', {3: 0}),
 }
+
+# iDrive 8 (Hmi8): only the widgets the MGU Store's own app runs with there - LT_State_Wide_List states,
+# LT_Button_MediaEntry_1Row buttons (cells PrimaryText / FrequencyText ...), LT_ScrollLabel labels and a
+# label without a widget for a picture. Every button is a list row: a state has no button bar.
+STATE8 = 'LT_State_Wide_List'
+BUTTON8 = ('button', 'LT_Button_MediaEntry_1Row', {2: 1, 3: 3})
+LABEL8 = ('label', 'LT_ScrollLabel', {2: 1, 3: 0})
+WIDGETS8 = dict({k: LABEL8 for k in ('header', 'text', 'text3', 'scroll', 'laptimer')},
+                **{k: BUTTON8 for k in ('barbutton', 'button', 'iconbutton', 'twocol', 'tworow', 'checkbox')},
+                graphic=('label', None, {2: 1, 3: 0}))
+# a hidden label in the first state of the iDrive 8 description: the app knows by it which cells to write
+HMI8_MARK = 'KIT_HMI_ID8'
+HMI8_MARK_ID = 990      # outside the ids build_ui counts up (one space for states, groups and components)
+# iDrive 7 cells -> iDrive 8's (kit/runtime/mgu.js maps the app's writes the same way)
+CELLS8 = {'Text': 'PrimaryText', 'Text1stRow': 'PrimaryText', 'Text1stCol': 'PrimaryText',
+          'Text2ndRow': 'FrequencyText', 'Text2ndCol': 'FrequencyText'}
+
+
+def row8(row, button):
+    """An iDrive 7 row's cells as iDrive 8's: a button's as LT_Button_MediaEntry_1Row's, a label keeps Text."""
+    if not button:
+        return {k: v for k, v in row.items() if k != 'Graphic'}
+    out = {CELLS8.get(k, k): v for k, v in row.items()}
+    out.setdefault('PrimaryText', {'value': '', 'type': 'Text'})
+    second = 'FrequencyText' in out
+    out.setdefault('FrequencyText', {'value': '', 'type': 'Text'})
+    out.update({'FrequencyVisible': {'value': second, 'type': 'Bool'}, 'IconVisible': {'value': False, 'type': 'Bool'},
+                'ProgressVisible': {'value': False, 'type': 'Bool'}, 'IsPlaying': {'value': False, 'type': 'Bool'}})
+    return out
 
 
 def u(app, what):
@@ -127,7 +172,14 @@ def setting_options(s):
         steps = s.get('steps') or []
         unit = (' ' + s['unit']) if s.get('unit') else ''
         named = s.get('labels') or {}
-        values, labels = list(steps), [named.get('%g' % v, ('%g' % v) + unit) for v in steps]
+        # "unitBy" + "units" (kit/runtime/sheet.js numberText): the HMI's rows are fixed here, so they name
+        # the value in every unit ("215 kW / 288 hp / 292 PS")
+        alts = [u for u in (s.get('units') or {}).values()] if s.get('unitBy') else []
+        def text(v):
+            if alts and isinstance(v, (int, float)):
+                return ' / '.join([('%g' % v) + unit] + ['%d %s' % (int(v * u.get('mul', 1) + u.get('add', 0) + 0.5), u['unit']) for u in alts])
+            return ('%g' % v) + unit
+        values, labels = list(steps), [named.get('%g' % v, text(v)) for v in steps]
     if s.get('markDefault'):
         labels = [lb + ' (default)' if v == s.get('default') else lb for v, lb in zip(values, labels)]
     return values, labels
@@ -153,8 +205,10 @@ def fetch_assets(adir, assets):
         open(dst, 'wb').write(data)
 
 
-def build_ui(spec, language='en'):
-    """screens/settings -> (application.xml, uiDescription.json, strings, screen meta)"""
+def build_ui(spec, language='en', hmi='ID7'):
+    """screens/settings -> (application.xml, uiDescription.json, strings, screen meta) for hmi 'ID7' or 'ID8'
+    (the same ids and names on both)"""
+    id8 = hmi == 'ID8'
     app = spec['id']
     nid = Ids()
     strings = {sid(app, 'TITLE'): spec['title']}
@@ -170,11 +224,13 @@ def build_ui(spec, language='en'):
     main_id = None
 
     def comp(kind, name, rows=None, extra_props=None, cells=None):
-        ctype, widget, props = WIDGETS[kind]
+        ctype, widget, props = (WIDGETS8 if id8 else WIDGETS)[kind]
         cid = nid()
         p = dict(props)
         p.update(extra_props or {})
-        x = [f'            <component id="{cid}" type="{ctype}" widget="{widget}">']
+        if id8 and rows is not None:
+            rows = [row8(r, ctype == 'button') for r in rows]
+        x = [f'            <component id="{cid}" type="{ctype}"' + (f' widget="{widget}">' if widget else '>')]
         x += [f'                <property id="{k}" value="{v}"/>' for k, v in p.items()]
         x.append('            </component>')
         c = {'type': ctype, 'name': name}
@@ -197,11 +253,18 @@ def build_ui(spec, language='en'):
                 continue
             name = 'SET_' + s['key'].upper()
             if s['type'] == 'bool':
-                items.append(comp('checkbox', name, rows=[text_row('SET_' + s['key'], s['label'])]))
+                row = text_row('SET_' + s['key'], s['label'])
+                if id8:     # a row with the label and On / Off (the app writes it)
+                    row = {'Text1stRow': row['Text'], 'Text2ndRow': {'value': '', 'type': 'Text'}}
+                items.append(comp('checkbox', name, rows=[row]))
             elif s['type'] in ('choice', 'number'):
                 # a drop-down with every value, as BMW's parking app settings: rows = options
                 # (ItemText), HeaderText = the setting, SelectedItem = the chosen row (mgu.js sets it)
                 values, labels = setting_options(s)
+                if id8:
+                    items.append(comp('tworow', name, rows=[{'Text1stRow': {'value': hmi_text(s['label']), 'type': 'Text'},
+                                                            'Text2ndRow': {'value': '', 'type': 'Text'}}]))
+                    continue
                 did = nid()
                 items.append((did, [f'            <component id="{did}" type="dropDownMenu"/>'], {
                     'type': 'dropDownMenu', 'name': name,
@@ -240,9 +303,13 @@ def build_ui(spec, language='en'):
         # settings: the wide state (full screen width), as BMW's own settings lists
         # menu: an app's own main menu (buttons, then its settings), in the same wide state
         widget = 'LT_State_Laptimer' if kind == 'canvas' else 'LT_State_Wide' if kind in ('settings', 'menu') else 'LT_State_Regular_ContentHidden'
+        if id8:
+            widget = STATE8
         cont = {'type': 'state', 'name': scr['name'], 'components': {}}
         x = [f'    <container id="{cid}" type="state" widget="{widget}">']
-        if main_id is not None and scr.get('parent', True):
+        # iDrive 8: no state has a parent (Hmi8 refuses a description with a parent that has one of its own,
+        # and its BACK closes a parent with the state)
+        if main_id is not None and scr.get('parent', True) and not id8:
             x.append(f'        <property id="9" value="{main_id}"/>')
             cont['properties'] = {'ParentState': {'value': main_id, 'type': 'UInt'}}
         groups = []
@@ -255,7 +322,10 @@ def build_ui(spec, language='en'):
             for b in scr.get('buttons', []):
                 bid, bx, bc = comp('barbutton', b[0], rows=[text_row(b[0], b[1])])
                 bar.append((bid, bx, bc))
-            if bar:
+            if bar and id8:
+                items += bar
+                nid()           # the Bar group's id on iDrive 7: every later id the same on both
+            elif bar:
                 groups.append(('Bar', bar))
         elif kind == 'settings':
             items = []
@@ -278,6 +348,13 @@ def build_ui(spec, language='en'):
             if kind == 'menu' and scr.get('settings'):
                 settings_items(items)
             groups.append(('List', items))
+        if id8 and main_id is None:
+            mid = HMI8_MARK_ID
+            groups[0][1].append((mid, [f'            <component id="{mid}" type="label" widget="LT_ScrollLabel">',
+                                       '                <property id="2" value="0"/>', '                <property id="3" value="0"/>',
+                                       '            </component>'],
+                                 {'type': 'label', 'name': HMI8_MARK, 'properties': {'Visible': {'value': 0, 'type': 'UInt'},
+                                  'Focusable': {'value': 0, 'type': 'UInt'}}, 'rows': [{'Text': {'value': '', 'type': 'Text'}}]}))
         tid = nid()
         groups.append(('Titlebar', [(tid, [f'            <component id="{tid}" type="title"/>'],
                                      {'type': 'title', 'name': scr['name'] + '_TITLE', 'rows': [text_row(scr['name'] + '_TITLE', scr.get('title', spec['title']))]})]))
@@ -314,7 +391,122 @@ def manifest_for(spec):
         else:
             entry = '*'
         proxies[iface] = entry
+    # the car's time zone for every app (kit/runtime/carclock.js), beside the app's own KombiIF fields
+    k = proxies.get(CLOCK_IFACE)
+    if k is None:
+        proxies[CLOCK_IFACE] = {'instances': '1', 'attributes': {CLOCK_FIELD: 'rs'}}
+    elif isinstance(k, dict):
+        k.setdefault('attributes', {}).setdefault(CLOCK_FIELD, 'rs')
+    c = proxies.get(CCU_IFACE)
+    if c is None:
+        proxies[CCU_IFACE] = {'instances': '1', 'attributes': {CCU_FIELD: 'rs'}}
+    elif isinstance(c, dict):
+        c.setdefault('attributes', {}).setdefault(CCU_FIELD, 'rs')
     return {'proxies': proxies, 'services': PLATFORM_SERVICES}
+
+
+# The interface catalog BMW's installer checks an app's SOME/IP manifest against (on iDrive 7). The Store builds our
+# apps on the head unit itself, where it is; elsewhere (a PC build) there is none and nothing is taken out.
+UNIT_CATALOG = os.environ.get('MGU_SOMEIP_CATALOG', '/etc/oap/someip/someip-interfaces.json')
+
+
+def fit_to_unit(manifest, spec, catalog=None):
+    """Takes out of manifest (in place) what this unit's interface catalog lacks, so BMW's installer accepts the app:
+    BMW's generator refuses the whole app for one field, method, broadcast or instance its firmware's version of an
+    interface doesn't have, or a field asked for with an access it lacks (issue #145: "Requested field
+    'statusBattery2' not found in interface CDS", "Requested read for statusBattery2 but no getter available").
+    Of any interface: missing fields, methods, broadcasts and instances go, and a field's r / s / w goes without
+    its getter / notifier / setter (the field with none left). An interface the unit lacks altogether goes when
+    app.json marks it "_optional" (any other is left for the Store, which drops it, or the installer, which says
+    so). An interface left with nothing to use, or with no instance, goes too. Returns {what is missing: what the app loses}, for kit/missing-interfaces.json;
+    {} without a catalog."""
+    path = catalog or UNIT_CATALOG
+    if not os.path.isfile(path):
+        return {}
+    try:
+        with open(path, encoding='utf-8') as f:
+            db = json.load(f)
+        have, instance_ids = db.get('interfaces'), db.get('instanceIDs')
+    except (OSError, ValueError, AttributeError):
+        return {}
+    if not isinstance(have, dict) or not have:
+        return {}
+    if not isinstance(instance_ids, dict):
+        instance_ids = None
+    signals = spec.get('signals', {})
+    reason = {i: f.get('_optional') for i, f in signals.items() if isinstance(f, dict) and f.get('_optional')}
+    proxies = manifest['proxies']
+    missing = {}
+
+    def names(x):
+        if isinstance(x, dict):
+            return set(x)
+        return {e.get('name') for e in (x or []) if isinstance(e, dict)}
+
+    for iface in list(signals):
+        entry = proxies.get(iface)
+        if entry is None:
+            continue
+        unit = have.get(iface)
+        if not isinstance(unit, dict):
+            if iface in reason:
+                del proxies[iface]
+                missing[iface] = reason[iface]
+            continue
+        if not isinstance(entry, dict):
+            continue
+        gone = []
+        # instances by name ('*' and the app's own '${userId}' are not looked up)
+        inst = entry.get('instances')
+        if instance_ids is not None and inst not in (None, '*'):
+            known_inst = instance_ids.get(iface)
+            asked = inst if isinstance(inst, list) else [inst]
+            lost = [n for n in asked if '${' not in str(n) and not (isinstance(known_inst, dict) and known_inst.get(str(n)))]
+            if lost:
+                gone += ['instance ' + str(n) for n in lost]
+                keep = [n for n in asked if n not in lost]
+                if not keep:
+                    del proxies[iface]
+                    missing[iface + ': ' + ', '.join(gone)] = reason.get(iface) or 'these signals'
+                    continue
+                entry['instances'] = keep if isinstance(inst, list) else keep[0]
+        # a field's access: r needs its getter, s its notifier, w its setter
+        attrs = entry.get('attributes')
+        if isinstance(attrs, dict):
+            fields = unit.get('fields') if isinstance(unit.get('fields'), dict) else {}
+            for n, mode in list(attrs.items()):
+                f = fields.get(n)
+                if not isinstance(f, dict) or not isinstance(mode, str):
+                    continue
+                left = ''.join(c for c in mode if {'r': 'getter', 's': 'notifier', 'w': 'setter'}.get(c, '') in f or c not in 'rsw')
+                if left != mode:
+                    gone.append('%s (%s)' % (n, ''.join(c for c in mode if c not in left)))
+                    if left:
+                        attrs[n] = left
+                    else:
+                        del attrs[n]
+            if not attrs:
+                del entry['attributes']
+        for key, part in (('attributes', 'fields'), ('methods', 'methods'), ('broadcasts', 'events')):
+            asked = entry.get(key)
+            if not asked:
+                continue
+            known = names(unit.get(part))
+            lost = [n for n in asked if n not in known]
+            if not lost:
+                continue
+            gone += lost
+            if isinstance(asked, dict):
+                entry[key] = {n: v for n, v in asked.items() if n in known}
+            else:
+                entry[key] = [n for n in asked if n in known]
+            if not entry[key]:
+                del entry[key]
+        if gone:
+            missing[iface + ': ' + ', '.join(gone)] = reason.get(iface) or 'these signals'
+            if not any(entry.get(k) for k in ('attributes', 'methods', 'broadcasts')):
+                del proxies[iface]
+    return missing
 
 
 def make_icon(spec, out):
@@ -329,7 +521,7 @@ def make_icon(spec, out):
 WIDGET_COMPONENT_ID = 501
 
 
-def build_start_widget(spec, app_id, icon_src, out, pkg_out=None):
+def build_start_widget(spec, app_id, icon_src, out, pkg_out=None, language='en'):
     """app.json "startWidget" -> rhmiDataStartWidget/ (installed format), the home-screen widget.
 
     With pkg_out, also the package format inside source/ (application.json with uiDescriptions
@@ -374,8 +566,11 @@ def build_start_widget(spec, app_id, icon_src, out, pkg_out=None):
                                              'SelectionName': {'value': sid_name, 'type': 'StringId'},
                                              'SelectionIcon': {'value': icon, 'type': 'ResourceId'}}}}}}}
     json.dump(ui, open(os.path.join(out, 'uiDescription', 'uiDescription.json'), 'w', encoding='utf-8', newline='\n'), indent=1)
+    widget_strings = {sid_name: name}
+    if language == 'zh-CN':
+        widget_strings.update({'SID_CN_DYNAMIC_%04d' % n: '' for n in range(256)})
     for lang in LANGS:
-        json.dump({sid_name: name}, open(os.path.join(out, 'strings', lang + '.json'), 'w', encoding='utf-8', newline='\n'), ensure_ascii=False)
+        json.dump(widget_strings, open(os.path.join(out, 'strings', lang + '.json'), 'w', encoding='utf-8', newline='\n'), ensure_ascii=False)
     shutil.copy(icon_src, os.path.join(out, 'resources', icon))
     if pkg_out:
         shutil.rmtree(pkg_out, ignore_errors=True)
@@ -393,9 +588,24 @@ def build_start_widget(spec, app_id, icon_src, out, pkg_out=None):
         open(os.path.join(pkg_out, 'uiDescriptions', 'ID7', 'application.xml'), 'w', encoding='utf-8', newline='\n').write(xml)
         json.dump(ui, open(os.path.join(pkg_out, 'uiDescriptions', 'ID7', 'uiDescription.json'), 'w', encoding='utf-8', newline='\n'), indent=1)
         for lang in LANGS:
-            json.dump({sid_name: name}, open(os.path.join(pkg_out, 'variantGroups', 'Common', 'texts', lang + '.json'), 'w', encoding='utf-8', newline='\n'), ensure_ascii=False)
+            json.dump(widget_strings, open(os.path.join(pkg_out, 'variantGroups', 'Common', 'texts', lang + '.json'), 'w', encoding='utf-8', newline='\n'), ensure_ascii=False)
         shutil.copy(icon_src, os.path.join(pkg_out, 'variantGroups', 'Common', 'images', icon))
     return {'component': comp, 'layout': ui['containers']['500']['components'][str(WIDGET_COMPONENT_ID)]['cells']['Widget']['value']}
+
+
+def check_catalog_glyphs(font_dir, catalogs):
+    available = set()
+    for atlas in sorted(os.scandir(font_dir), key=lambda entry: entry.name):
+        if atlas.name.endswith('.json'):
+            with open(atlas.path, encoding='utf-8') as file:
+                sizes = json.load(file)['sizes']
+            available.update(set.intersection(*(set(size['glyphs']) for size in sizes)))
+    for language, words in catalogs.items():
+        missing = sorted({char for word in words.values() for char in word
+                          if char not in '\r\n\t' and str(ord(char)) not in available})
+        if missing:
+            glyphs = ', '.join(f'{char!r} (U+{ord(char):04X})' for char in missing)
+            raise ValueError(f'{language} catalog needs glyphs missing from the packaged atlases: {glyphs}')
 
 
 def build(app_id, language='en', preview_only=False):
@@ -406,6 +616,7 @@ def build(app_id, language='en', preview_only=False):
     adir = os.path.join(APPS, app_id)
     spec = json.load(open(os.path.join(adir, 'app.json'), encoding='utf-8'))
     spec = localize_spec(spec, language)
+    hmi_locales = discover_hmi_locales() if language == 'en' else {}
     spec.setdefault('id', app_id)
     ver = spec['version']
     stage = os.path.join(DIST, app_id)
@@ -417,9 +628,25 @@ def build(app_id, language='en', preview_only=False):
     os.makedirs(os.path.join(src, 'config'))
     os.makedirs(os.path.join(src, 'node_modules', 'oap-sdk'))
 
+    if hmi_locales:
+        spec.setdefault('signals', {})['de.bmw.infotainment.hmi.hmicontext.HMIContext'] = {
+            '_instances': ['HMI_CID'],
+            '_optional': 'following the head unit display language',
+            'currentDisplayLanguage': 'rs',
+        }
     manifest = manifest_for(json.loads(json.dumps(spec)))
+    missing = fit_to_unit(manifest, spec)
+    for what, loses in missing.items():
+        print('  this unit has no %s - built without it: %s' % (what, loses))
     xml, uidesc, strings, state_ids = build_ui(spec, language)
     unicode_resources(uidesc, strings, language)
+    xml8, uidesc8, strings8, state_ids8 = build_ui(spec, language, 'ID8')
+    # its own slot names: the iDrive 7 description numbers more cells (the drop-downs' rows)
+    unicode_resources(uidesc8, strings8, language, 'SID_CN_STATIC8_')
+    assert state_ids8 == state_ids, 'iDrive 8 description must keep the iDrive 7 state ids'
+    strings.update(strings8)
+    if len(strings) > 1024:
+        raise ValueError('HMI string bundle exceeds the verified 1024-resource budget (iDrive 7 + 8)')
     for lang, tbl in spec.get('strings', {}).items():
         strings.update(tbl)
 
@@ -435,6 +662,10 @@ def build(app_id, language='en', preview_only=False):
             'userLoginRequired': False, 'backgroundPriority': 200, 'someipManifest': 'manifest.json',
         },
     }
+    # app.json "autostart": the platform starts the app by itself (the Store's deploy tool lists it so); its
+    # impl.background runs then, without screens
+    if spec.get('autostart'):
+        pkg['mguAppStartType'] = 'autostart'
     if spec.get('internet'):   # app.json "internet": true -> the Store gives the app internet through mgu-uplink
         pkg['mguInternet'] = True
     json.dump(pkg, open(os.path.join(src, 'package.json'), 'w', encoding='utf-8', newline='\n'), indent=2)
@@ -479,14 +710,40 @@ def build(app_id, language='en', preview_only=False):
             shutil.copytree(p, os.path.join(src, 'javascript', 'kit', f))
         else:
             shutil.copy(p, os.path.join(src, 'javascript', 'kit', f))
+    if missing:
+        # what fit_to_unit took out: the app logs it at each start (kit/runtime/mgu.js)
+        json.dump(missing, open(os.path.join(src, 'javascript', 'kit', 'missing-interfaces.json'), 'w', encoding='utf-8', newline='\n'), indent=1)
+    if app_id != 'redline':
+        # Barlow is only the gear on Redline's HUD layouts: other apps don't carry its atlas
+        for name in ('gear_barlow.json', 'OFL-Barlow.txt'):
+            p = os.path.join(src, 'javascript', 'kit', 'fonts', name)
+            if os.path.exists(p):
+                os.remove(p)
     if language != 'ru':
         for name in ('ru.json', 'ru.tsv'):
+            p = os.path.join(src, 'javascript', 'kit', 'locales', name)
+            if os.path.exists(p):
+                os.remove(p)
+    if language != 'es':
+        # the Spanish catalog only in Spanish packages: the others keep main's file set
+        for name in ('es.json', 'es.tsv'):
+            p = os.path.join(src, 'javascript', 'kit', 'locales', name)
+            if os.path.exists(p):
+                os.remove(p)
+    if language != 'zh-TW':
+        for name in ('zh-TW.json', 'zh-TW.tsv'):
             p = os.path.join(src, 'javascript', 'kit', 'locales', name)
             if os.path.exists(p):
                 os.remove(p)
     if language == 'ru':
         shutil.copy(os.path.join(KIT, 'localization', 'fonts', 'cyrillic-ru.json'),
                     os.path.join(src, 'javascript', 'kit', 'fonts', 'cyrillic.json'))
+    if language == 'es':
+        # The Latin atlases with the Spanish letters added (kit/tools/bake_spanish.py); their own cacheKey
+        # keeps them apart from an English app's atlases in the shared renderer.
+        for name in ('label.json', 'bold.json', 'light.json', 'num.json'):
+            shutil.copy(os.path.join(KIT, 'localization', 'fonts', 'es', name),
+                        os.path.join(src, 'javascript', 'kit', 'fonts', name))
     if language == 'ko':
         # Korean and Chinese are separate fixed-language packages. Loading both large
         # atlases could fragment the renderer's two 1024x4096 glyph shelves.
@@ -494,15 +751,22 @@ def build(app_id, language='en', preview_only=False):
         for name in ('korean.json', 'OFL-NotoSansKR.txt'):
             shutil.copy(os.path.join(KIT, 'localization', 'fonts', name),
                         os.path.join(src, 'javascript', 'kit', 'fonts', name))
+    if language == 'zh-TW':
+        fonts = os.path.join(src, 'javascript', 'kit', 'fonts')
+        # Keep the cjk family so the runtime splits this tall atlas into GPU pieces.
+        for name, target in (('cjk-zh-TW.json', 'cjk.json'), ('OFL-NotoSansTC.txt', 'OFL-NotoSansTC.txt')):
+            shutil.copy(os.path.join(KIT, 'localization', 'fonts', name), os.path.join(fonts, target))
     if language == 'zh-CN':
         # Diagnostic glyphs are Chinese-only; keep the English runtime atlas intact.
         if app_id == 'dtc_scanner':
             shutil.copy(os.path.join(KIT, 'localization', 'fonts', 'diagnostic-zh-CN.json'),
                         os.path.join(src, 'javascript', 'kit', 'fonts', 'cjk.json'))
-    if credit(language):
-        # The translation credit in the installed entry code, as plain comments.
+    credits = [credit(tag) for tag in (hmi_locales or [language])]
+    comments = [line for entry_credit in credits if entry_credit for line in entry_credit['comment']]
+    if comments:
+        # Credit every translation bundled with the app.
         entry = os.path.join(src, 'javascript', 'app.js')
-        comment = ''.join('// %s\n' % line for line in credit(language)['comment'])
+        comment = ''.join('// %s\n' % line for line in comments)
         with open(entry, 'rb') as file:
             body = file.read()
         with open(entry, 'wb') as file:
@@ -511,6 +775,13 @@ def build(app_id, language='en', preview_only=False):
     rt_spec['stateIds'] = state_ids
     json.dump(rt_spec, open(os.path.join(src, 'javascript', 'kit', 'app-spec.json'), 'w', encoding='utf-8', newline='\n'), indent=1)
     locale = {'language': language, 'strings': load_locale(language)}
+    if hmi_locales:
+        locale['hmiStrings'] = dict(en=locale['strings'])
+        locale['hmiStrings'].update({tag: load_locale(tag) for tag in hmi_locales})
+        check_catalog_glyphs(os.path.join(src, 'javascript', 'kit', 'fonts'), locale['hmiStrings'])
+        locale['hmiLanguages'] = {
+            name: tag for tag, resources in hmi_locales.items() for name in resources['hmiLanguages']
+        }
     if credit(language):
         locale['credit'] = credit(language)['corner']
     json.dump(locale, open(os.path.join(src, 'javascript', 'kit', 'locale.json'), 'w', encoding='utf-8', newline='\n'), ensure_ascii=False)
@@ -537,19 +808,27 @@ def build(app_id, language='en', preview_only=False):
         },
     }
     pr = os.path.join(src, 'rhmiData')
-    os.makedirs(os.path.join(pr, 'uiDescriptions', 'ID7'))
     os.makedirs(os.path.join(pr, 'variantGroups', 'Common', 'texts'))
     os.makedirs(os.path.join(pr, 'variantGroups', 'Common', 'images'))
     pj = json.loads(json.dumps(app_json))
-    pj['application']['uiDescriptions'] = [{'applicationFilePath': './uiDescriptions/ID7/application.xml',
-                                            'uiDescriptionFilePath': './uiDescriptions/ID7/uiDescription.json', 'hmi': ['ID7']}]
+    # MainApp installs the uiDescription and variantGroups for the HMI the car reports (ID7 / ID8)
+    pj['application']['uiDescriptions'] = [{'applicationFilePath': './uiDescriptions/%s/application.xml' % h,
+                                            'uiDescriptionFilePath': './uiDescriptions/%s/uiDescription.json' % h, 'hmi': [h]}
+                                           for h in ('ID7', 'ID8')]
     pj['application']['variantGroups'] = [{'stringsPath': './variantGroups/Common/texts',
-                                           'resourcesPath': './variantGroups/Common/images', 'hmi': ['ID7'], 'brands': ['BMW']}]
+                                           'resourcesPath': './variantGroups/Common/images', 'hmi': ['ID7', 'ID8'], 'brands': ['BMW']}]
     json.dump(pj, open(os.path.join(pr, 'application.json'), 'w', encoding='utf-8', newline='\n'), indent=2)
-    open(os.path.join(pr, 'uiDescriptions', 'ID7', 'application.xml'), 'w', encoding='utf-8', newline='\n').write(xml)
-    json.dump(uidesc, open(os.path.join(pr, 'uiDescriptions', 'ID7', 'uiDescription.json'), 'w', encoding='utf-8', newline='\n'), indent=1)
-    for lang in LANGS:
-        json.dump(strings, open(os.path.join(pr, 'variantGroups', 'Common', 'texts', lang + '.json'), 'w', encoding='utf-8', newline='\n'), ensure_ascii=False)
+    for h, x, d in (('ID7', xml, uidesc), ('ID8', xml8, uidesc8)):
+        os.makedirs(os.path.join(pr, 'uiDescriptions', h))
+        open(os.path.join(pr, 'uiDescriptions', h, 'application.xml'), 'w', encoding='utf-8', newline='\n').write(x)
+        json.dump(d, open(os.path.join(pr, 'uiDescriptions', h, 'uiDescription.json'), 'w', encoding='utf-8', newline='\n'), indent=1)
+    bundles = dict.fromkeys(LANGS, strings)
+    for tag, resources in hmi_locales.items():
+        words = locale['hmiStrings'][tag]
+        translated = {key: localize_text(value, words) for key, value in strings.items()}
+        bundles.update(dict.fromkeys(resources['rhmiLocales'], translated))
+    for lang, bundle in bundles.items():
+        json.dump(bundle, open(os.path.join(pr, 'variantGroups', 'Common', 'texts', lang + '.json'), 'w', encoding='utf-8', newline='\n'), ensure_ascii=False)
     make_icon(spec, os.path.join(pr, 'variantGroups', 'Common', 'images', icon))
 
     ir = os.path.join(stage, 'rhmiData')
@@ -565,12 +844,12 @@ def build(app_id, language='en', preview_only=False):
     json.dump(ij, open(os.path.join(ir, 'application.json'), 'w', encoding='utf-8', newline='\n'), separators=(',', ':'))
     open(os.path.join(ir, 'uiDescription', 'application.xml'), 'w', encoding='utf-8', newline='\n').write(xml)
     json.dump(uidesc, open(os.path.join(ir, 'uiDescription', 'uiDescription.json'), 'w', encoding='utf-8', newline='\n'), indent=1)
-    for lang in LANGS:
-        json.dump(strings, open(os.path.join(ir, 'strings', lang + '.json'), 'w', encoding='utf-8', newline='\n'), ensure_ascii=False)
+    for lang, bundle in bundles.items():
+        json.dump(bundle, open(os.path.join(ir, 'strings', lang + '.json'), 'w', encoding='utf-8', newline='\n'), ensure_ascii=False)
     shutil.copy(os.path.join(pr, 'variantGroups', 'Common', 'images', icon), os.path.join(ir, 'resources', icon))
     if spec.get('startWidget'):
         info = build_start_widget(spec, app_id, os.path.join(ir, 'resources', icon), os.path.join(stage, 'rhmiDataStartWidget'),
-                                  os.path.join(src, 'rhmiDataStartWidget'))
+                                  os.path.join(src, 'rhmiDataStartWidget'), language=language)
         print('  home-screen widget: %s (%s)' % (info['component'], info['layout']))
 
     # --- installer helpers + metadata ---
@@ -608,7 +887,7 @@ def main():
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--language', type=normalize_language, choices=languages(), default='en',
-                        help='UI language; Korean also accepts ko-KR, ko-kr and ko_KR')
+                        help='UI language; Korean also accepts ko-KR, ko-kr and ko_KR, Spanish es-ES and es_ES')
     parser.add_argument('--preview-only', action='store_true', help='stage an offline preview without BMW SDK or installable archives')
     parser.add_argument('apps', nargs='*')
     args = parser.parse_args()

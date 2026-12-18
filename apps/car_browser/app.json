@@ -5,6 +5,13 @@
   "version": "0.4.0",
   "vendor": "custom",
   "loggingId": "OAB2",
+  "mguHmi": [
+    "ID7"
+  ],
+  "requires": {
+    "idrive7-renderd": "2.1.18",
+    "mgu-inputgate": "1.1.0"
+  },
   "iconGlyph": "WWW",
   "signals": {
     "de.bmw.infotainment.vehicle.Vehicle2": {

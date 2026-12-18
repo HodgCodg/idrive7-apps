@@ -5,6 +5,8 @@
 //   node kit/tools/test_live_adjustments.js
 
 const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
 const { TuneControl } = require('../../apps/live_adjustments/tune');
 const { XDriveControl } = require('../../apps/live_adjustments/xdrive');
 
@@ -20,8 +22,12 @@ function dme(kind) {
         inflight--;
         const addr = () => Buffer.from(data.slice(1, 5)).toString('hex').toUpperCase();
         if (kind === 'bm3') {
-            if (sid === 0x2C) return [0x6C, 0x02, 0xF3, 0x01];
-            if (sid === 0x22) return [0x62, 0xF3, 0x01].concat(Array.from(Buffer.from('BM3_R#011000#')));
+            if (sid === 0x2C) return [0x6C, data[0], 0xF3, 0x01];
+            if (sid === 0x22) {
+                const marker = Buffer.alloc(255);
+                marker.write('BM3_R#011000#');
+                return [0x62, 0xF3, 0x01].concat(Array.from(marker));
+            }
             if (sid === 0x23) return [0x63].concat(memory[addr()].slice(0, data[5]));
             if (sid === 0x3D) { memory[addr()] = data.slice(6); return [0x7D]; }
             if (sid === 0x2E) return [0x6E].concat(data.slice(0, 2));
@@ -73,16 +79,21 @@ function dsc(kind) {
         st.calls.push((target === 0x29 ? 'dsc ' : target === 0x19 ? 'lmv ' : target === 0x39 ? 'vip ' : 'other ') + req);
         let r;
         // G05 xDrive45e (issue #52): IB_G05 at 0x29 answers DBE1 but it does nothing; VIP_G05 at 0x39
-        const g05 = kind === 'g05' || kind === 'g05vip33';
+        // g05ice: a diesel X5 (IB_G05 0F2500, VIP_G05 0F2520) as measured: the VIP takes the job only with the engine
+        // off and the ignition on; the engine running gets NRC 33
+        const g05 = kind === 'g05' || kind === 'g05vip33' || kind === 'g05ice';
         if (g05 && target === 0x29 && sid === 0x22 && data[0] === 0xF1) r = [0x62, 0xF1, 0x50, 0x00, 0x0F, 0x25, 0x00];
-        else if (g05 && target === 0x39 && sid === 0x22 && data[0] === 0xF1) r = [0x62, 0xF1, 0x50, 0x00, 0x0F, 0x25, 0x30];
+        else if (g05 && target === 0x39 && sid === 0x22 && data[0] === 0xF1) r = [0x62, 0xF1, 0x50, 0x00, 0x0F, 0x25, kind === 'g05ice' ? 0x20 : 0x30];
         else if (g05 && target === 0x39 && sid === 0x22 && data[0] === 0xDB && data[1] === 0x44) r = [0x62, 0xDB, 0x44, st.vip === undefined ? 1 : st.vip];
         else if (g05 && target === 0x39 && sid === 0x2E && data[0] === 0xDB && data[1] === 0x2F) {
-            if (kind === 'g05vip33') r = [0x7F, 0x2E, 0x33];
+            if (kind === 'g05vip33' || (kind === 'g05ice' && st.engine)) r = [0x7F, 0x2E, 0x33];
+            else if (kind === 'g05ice') { st.vip = data[2]; r = [0x6E, 0xDB, 0x2F]; }
             else if (!st.engine) r = [0x7F, 0x2E, 0x22];
             else { st.vip = data[2]; r = [0x6E, 0xDB, 0x2F]; }
+            if (r[0] === 0x6E && st.vipToLmv) st.lmv = data[2];     // a transfer case whose qualifier follows the VIP write
         } else if (target === 0x39 && sid === 0x22 && data[0] === 0xF1) r = [0x62, 0xF1, 0x50, 0x00, 0x0F, 0x25, 0x30];  // G22: VIP_G05 too
         else if (target === 0x19 && sid === 0x22 && data[0] === 0xF1 && data[1] === 0x50) r = kind === 'nolmv' ? [0x7F, 0x22, 0x31] : [0x62, 0xF1, 0x50, 0x00, 0x0F, g01 ? 0x29 : 0x21, g01 ? 0xE0 : 0x80];
+        else if (target === 0x19 && sid === 0x22 && data[0] === 0xDB && data[1] === 0x32 && st.refuse32) throw new Error('transport refused: APP_REQUEST_TEMPORARILY_NOT_ACCEPTED');
         else if (target === 0x19 && sid === 0x22 && data[0] === 0xDB && data[1] === 0x32) r = kind === 'nolmv' ? [0x7F, 0x22, 0x31] : [0x62, 0xDB, 0x32].concat(front());
         else if (target !== 0x29) r = [0x7F, sid, 0x11];
         else if (kind === 'none') r = [0x7F, sid, 0x31];
@@ -94,6 +105,7 @@ function dsc(kind) {
         } else if (sid === 0x2E && data[0] === 0xDB && data[1] === 0xE1) {
             if ((kind === 'session' || kind === 'nosession' || kind === 'session7e') && st.session !== 3) r = [0x7F, 0x2E, kind === 'session7e' ? 0x7E : 0x7F];
             else if (kind === 'refuse' || (st.engine && !g01)) r = [0x7F, 0x2E, st.engine ? 0x33 : 0x22];
+            else if (kind === 'dsc33') r = [0x7F, 0x2E, 0x33];      // G26 outside diagnostic mode (issue #63)
             else { st.lmv = data[2]; st.written = true; r = [0x6E, 0xDB, 0xE1]; }
         } else r = [0x7F, sid, 0x31];
         if (accept) assert(accept(r), 'reply filter rejects the answer to ' + req);
@@ -103,22 +115,158 @@ function dsc(kind) {
     return st;
 }
 
+/** The PIN in front of the Engine Map tab (pin.js): choose, confirm, unlock, wrong tries, off only with the PIN. */
+function pinChecks() {
+    const { PinLock, WAIT_MS } = require('../../apps/live_adjustments/pin');
+    const vals = { mapPin: false, mapPinCode: {} };
+    let clock = 1000;
+    let pin = null;
+    const set = (k, v) => { vals[k] = v; pin.settingChanged(k, v); };
+    pin = new PinLock({ get: (k) => vals[k], set, now: () => clock });
+    const type = (d) => String(d).split('').forEach((c) => pin.digit(Number(c)));
+    assert.strictEqual(pin.locked(), false, 'locked with the setting off');
+    set('mapPin', true);
+    assert.strictEqual(pin.locked(), true);
+    assert.strictEqual(pin.view().mode, 'choose');
+    type('1234'); assert.strictEqual(pin.view().mode, 'again');
+    type('9999'); assert.strictEqual(pin.view().mode, 'choose', 'two different PINs were taken');
+    type('1234'); type('1234');
+    assert.strictEqual(pin.locked(), false, 'not open after choosing');
+    assert(vals.mapPinCode.hash && !JSON.stringify(vals.mapPinCode).includes('1234'), 'the PIN is saved as it was typed');
+    pin.lock();
+    assert.strictEqual(pin.locked(), true, 'still open after leaving the screen');
+    type('12'); pin.back(); type('235');            // 1235: wrong
+    assert.strictEqual(pin.locked(), true, 'Delete did not take the digit back');
+    assert(/4 tries left/.test(pin.view().msg));
+    assert.strictEqual(pin.view('Burbles').title, 'Burbles is locked');
+    type('1234'); assert.strictEqual(pin.locked(), false, 'the right PIN did not open it');
+    pin.lock();
+    for (let i = 0; i < 5; i++) type('0000');
+    assert(pin.view().wait > 0, 'no wait after 5 wrong PINs');
+    type('1234'); assert.strictEqual(pin.locked(), true, 'taken during the wait');
+    clock += WAIT_MS + 1;
+    type('1234'); assert.strictEqual(pin.locked(), false);
+    // off while locked: back on until the PIN; off while open: at once
+    pin.lock();
+    set('mapPin', false);
+    assert.strictEqual(vals.mapPin, true, 'turned off without the PIN');
+    assert.strictEqual(pin.view().title, 'Enter the PIN to turn the lock off');
+    type('1234');
+    assert.strictEqual(vals.mapPin, false);
+    assert.deepStrictEqual(vals.mapPinCode, {}, 'the PIN outlived the lock');
+    set('mapPin', true); type('5555'); type('5555');
+    set('mapPin', false);
+    assert.strictEqual(vals.mapPin, false, 'open: not off at once');
+    assert.deepStrictEqual(vals.mapPinCode, {});
+}
+
+/** cancel_hold.js: the cruise Cancel key held 4 s, seen in the BDC's key status (read only), toggles xDrive. */
+async function cancelHoldChecks() {
+    const { CancelHold } = require('../../apps/live_adjustments/cancel_hold');
+    const rig = (values) => {
+        let clock = 0, fired = 0, armed = true, open = true, busy = false;
+        const listeners = [], vals = Object.assign({}, values), calls = [];
+        const settings = { get: (k) => vals[k], set: (k, v) => { vals[k] = v; listeners.forEach((fn) => fn(k, v)); }, onChange: (fn) => listeners.push(fn) };
+        const link = { available: true, read: async (addr, did) => { calls.push([addr, did]); return null; } };
+        const quiet = { info() {}, warn() {}, error() {} };
+        const h = new CancelHold({ log: quiet, settings }, { fire: () => { fired++; }, armed: () => armed, window: () => open, quiet: () => busy, now: () => clock, link, setTimer: () => null });
+        h.start();
+        const feed = async (bytes, ms) => { clock += ms === undefined ? 250 : ms; h.onReply(bytes); await Promise.resolve(); await Promise.resolve(); };
+        return { h, vals, calls, feed, fired: () => fired, setArmed: (a) => { armed = a; }, setOpen: (o) => { open = o; }, setBusy: (b) => { busy = b; } };
+    };
+    const E4B4 = (changes) => { const b = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFD, 0xFD, 0xFD, 0, 0, 0]; Object.keys(changes || {}).forEach((i) => { b[i] = changes[i]; }); return [0x62, 0xE4, 0xB4].concat(b); };
+    const D081 = (changes) => { const b = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]; Object.keys(changes || {}).forEach((i) => { b[i] = changes[i]; }); return [0x62, 0xD0, 0x81].concat(b); };
+
+    // Off (default): the BDC is not read at all
+    let r = rig({});
+    await r.h.poll();
+    assert.deepStrictEqual(r.calls, [], 'setting off: the BDC was read');
+
+    // BDC_G05: D081 refused -> E4B4; Cancel (STAT_FGR_OFF, byte 5) held 4 s fires once, no learning
+    r = rig({ xdriveWheel: 'on' });
+    await r.h.poll();
+    assert(r.calls.every((c) => c[0] === 0x40), 'only the BDC is asked');
+    r.h.onReply([0x7F, 0x22, 0x31]);
+    r.calls.length = 0; await r.h.poll();
+    assert.deepStrictEqual(r.calls[r.calls.length - 1], [0x40, 0xE4B4], 'E4B4 after D081 was refused');
+    await r.feed(E4B4());                                                    // idle
+    for (let i = 0; i < 12; i++) await r.feed(E4B4({ 5: 1 }));              // 3 s
+    await r.feed(E4B4());
+    assert.strictEqual(r.fired(), 0, 'a 3 s hold fired');
+    for (let i = 0; i < 18; i++) await r.feed(E4B4({ 5: 1 }));              // 4.25 s
+    assert.strictEqual(r.fired(), 1, 'a 4 s hold did not fire');
+    for (let i = 0; i < 30; i++) await r.feed(E4B4({ 5: 1 }));
+    assert.strictEqual(r.fired(), 1, 'one fire per hold');
+    await r.feed(E4B4());
+    for (let i = 0; i < 20; i++) await r.feed(E4B4({ 15: 1 }));             // LIM: the limiter, not used
+    assert.strictEqual(r.fired(), 1, 'LIM fired');
+    r.h.onReply(null);
+    assert.strictEqual(r.h.supported, true, 'a missed reply changed the state');
+
+    // ignition off or moving: not read, a hold in progress is dropped; back on: read again
+    await r.feed(E4B4());
+    for (let i = 0; i < 8; i++) await r.feed(E4B4({ 5: 1 }));               // 2 s held...
+    r.setOpen(false); r.calls.length = 0; await r.h.poll();
+    assert.deepStrictEqual(r.calls, [], 'ignition off / moving: the BDC was read');
+    assert(/ignition on, car stationary/.test(r.h.view().text), r.h.view().text);
+    r.setOpen(true); await r.h.poll();
+    assert.deepStrictEqual(r.calls[r.calls.length - 1], [0x40, 0xE4B4], 'stationary again: not read');
+    for (let i = 0; i < 9; i++) await r.feed(E4B4({ 5: 1 }));               // ...2.25 s more: not 4 s in one go
+    assert.strictEqual(r.fired(), 1, 'a hold split by a pause fired');
+    r.setOpen(false); r.h.settings.set('xdriveWheel', 'learn'); r.calls.length = 0; await r.h.poll();
+    assert.deepStrictEqual(r.calls, [], 'learning with the ignition off: the BDC was read');
+    r.h.settings.set('xdriveWheel', 'on'); r.setOpen(true);
+
+    // an xDrive read or write of this app is out (#318: the transport takes one request at a time): not read
+    r.setBusy(true); r.calls.length = 0; await r.h.poll();
+    assert.deepStrictEqual(r.calls, [], 'the BDC was read while an xDrive request was out');
+    r.setBusy(false); await r.h.poll();
+    assert(r.calls.length > 0, 'not read again after the xDrive request');
+
+    // xDrive (experimental) off: not read
+    r.setArmed(false); r.calls.length = 0; await r.h.poll();
+    assert.deepStrictEqual(r.calls, [], 'xDrive off: the BDC was read');
+
+    // BDC_G11 (D081): learned once - the field that goes back on release; a latched one is left out
+    r = rig({ xdriveWheel: 'learn' });
+    await r.feed(D081());
+    for (let i = 0; i < 8; i++) await r.feed(D081({ 3: 1, 12: 2 }));
+    await r.feed(D081({ 12: 2 }));
+    assert.strictEqual(r.vals.xdriveWheelKey, 'D081:3=01');
+    assert.strictEqual(r.vals.xdriveWheel, 'on', 'learning switches the hold on');
+
+    // a BDC that refuses both: says so and stops asking; a settings change looks again
+    r = rig({ xdriveWheel: 'on' });
+    r.h.onReply([0x7F, 0x22, 0x31]); r.h.onReply([0x7F, 0x22, 0x31]);
+    assert.strictEqual(r.h.supported, false);
+    assert(/does not report/.test(r.h.view().text), r.h.view().text);
+    r.calls.length = 0; await r.h.poll();
+    assert.deepStrictEqual(r.calls, [], 'refused: asked again');
+    r.h.settings.set('xdriveWheel', 'learn');
+    assert.strictEqual(r.h.supported, null, 'a settings change did not look again');
+
+    // read only: the module talks to the car through the kit's ReadOnlyDiag only
+    const src = fs.readFileSync(path.join(__dirname, '../../apps/live_adjustments/cancel_hold.js'), 'utf8');
+    assert(/require\('\.\/kit\/readonly-diag'\)/.test(src) && !/require\('\.\/(kit\/diag|diaglink|controller)'\)/.test(src), 'cancel_hold.js is not read only');
+}
+
 async function xdriveChecks() {
     let clock = 100000;
     const mk = async (setting, kind, live, decorate) => {
         const d = dsc(kind);
         if (decorate) d.link.diag.physical = decorate(d.link.diag.physical);
-        const events = [];
+        const events = [], lines = [];
         const ctx = { spec: { version: 'test-version' },
             settings: { get: (k) => (k === 'xdrive' ? setting : undefined) },
             log: { info(line) {
+                lines.push(line);
                 const prefix = 'xdrive-diagnostic ';
                 if (line.indexOf(prefix) === 0) events.push(JSON.parse(line.slice(prefix.length)));
             }, warn() {}, error() {} } };
         const car = { v: Object.assign({ rpm: 0, speed: 0, stage: 'P', demo: false }, live), data() { return Object.assign({}, this.v); } };
         const x = new XDriveControl(ctx, car, () => clock);
         await x.start(d.link);
-        return { x, d, car, events };
+        return { x, d, car, events, lines };
     };
     const writes = (d) => d.calls.filter((c) => c.startsWith('dsc 2e'));
 
@@ -249,17 +397,86 @@ async function xdriveChecks() {
     s.car.v.condition = 10; s.d.engine = true;
     await s.x.requestOff(); await s.x.requestOff();
     assert.deepStrictEqual(s.d.calls.filter((c) => / 2e /.test(c)), ['vip 2e db 2f 00']);
-    assert.strictEqual(s.x.view().mode, 'REQUESTED');              // VIP path: the LMV is not read after the write
+    // the transfer case is read back right after the accepted VIP write (#318), its qualifier logged in a short line
+    const afterWrite = s.d.calls.slice(s.d.calls.indexOf('vip 2e db 2f 00') + 1);
+    assert.strictEqual(afterWrite[0], 'lmv 22 db 32', 'DB32 not read back after the VIP write: ' + afterWrite);
+    assert(s.lines.some((l) => /^xdrive: read-back after the VIP write: DB32 qualifier 0020 -> xDrive on$/.test(l)), s.lines.join('\n'));
+    // its qualifier still .. 00 20 in the stub (the VIP write changed nothing there): this cycle's accepted
+    // request is not overruled by it, the tab shows it requested and not AWD
+    assert.strictEqual(s.x.view().mode, 'REQUESTED');
+    assert.strictEqual(s.x.requested, true);
     assert.strictEqual(s.x.noteType, 'go');
-    // the mode is not read from DB44 (it read 0 in AWD on the G22): the LMV qualifier (still .. 00 20
-    // in the stub: the VIP write changed nothing there) shows AWD, torque is shown
+    // the mode is not read from DB44 (it read 0 in AWD on the G22); torque is shown
     s.car.v.speed = 10; clock += 5000;
+    await s.x.tick();
+    assert.strictEqual(s.x.view().mode, 'REQUESTED');
+    assert.deepStrictEqual(s.x.view().torque, { actual: 39.5, requested: 38 });
+    // the ignition goes off: request, the transfer case's last word and the "Accepted by the VIP" note are dropped
+    s.car.v.speed = 0; s.car.v.condition = 5;
+    s.x.watchIgnition();
+    assert.strictEqual(s.x.requested, false);
+    assert.strictEqual(s.x.lmvState, null);
+    assert.strictEqual(s.x.note, null, 'the accepted note stayed after the ignition went off');
+    assert.strictEqual(s.x.view().mode, 'UNKNOWN');
+    // back on (READY): the transfer case says AWD and that is shown again
+    s.car.v.condition = 10; clock += 5000;
     await s.x.tick();
     assert.strictEqual(s.x.view().mode, 'AWD');
     assert.strictEqual(s.x.view().modeFrom, 'lmv');
-    assert.deepStrictEqual(s.x.view().torque, { actual: 39.5, requested: 38 });
     assert(!s.d.calls.some((c) => /^dsc (2e|10|11)/.test(c)), 'sent something to the IB: ' + s.d.calls);
     assert(s.d.calls.filter((c) => c.startsWith('vip ')).every((c) => /^vip (22 f1 50|22 db 44|2e db 2f 00)$/.test(c)));
+    // #318: on the VIP path one request at a time (DB44 to the VIP, then DB32 to the transfer case)
+    {
+        let out = 0, most = 0;
+        const slow = (physical) => async function () {
+            out++; most = Math.max(most, out);
+            await new Promise((res) => setTimeout(res, 5));
+            try { return await physical.apply(null, arguments); } finally { out--; }
+        };
+        s = await mk('on', 'g05', { rpm: 0, condition: 10 }, slow);
+        s.d.calls.length = 0; most = 0; clock += 5000;
+        await s.x.tick();
+        assert.deepStrictEqual(s.d.calls, ['vip 22 db 44', 'lmv 22 db 32']);
+        assert.strictEqual(most, 1, 'VIP path: ' + most + ' requests out at once');
+        // another request of this app out (the BDC wheel poll): no read this frame
+        s.x.linkBusy = () => true; clock += 5000; s.d.calls.length = 0;
+        assert.strictEqual(s.x.tick(), null);
+        assert.deepStrictEqual(s.d.calls, []);
+        s.x.linkBusy = null;
+    }
+    // #318: a DB32 read turned away by the transport does not keep the old AWD: not read, unknown
+    s = await mk('on', 'g05', { rpm: 0, condition: 10 });
+    clock += 5000; await s.x.tick();
+    assert.strictEqual(s.x.view().mode, 'AWD');
+    s.d.refuse32 = true; clock += 5000;
+    await s.x.tick();
+    assert.strictEqual(s.x.view().mode, 'UNKNOWN', 'a refused DB32 read kept the old mode');
+    assert.strictEqual(s.x.lmvState, null);
+    assert.notStrictEqual(s.x.torqueOk, false, 'a transport refusal stopped the reads');
+    const short = s.lines.filter((l) => /^xdrive UDS 19 22 DB 32 <- transport_error transport refused: APP_REQUEST_TEMPORARILY_NOT_ACCEPTED$/.test(l));
+    assert(short.length && short.every((l) => l.length < 300), 'no short line for the refused read');
+    // answered again: the mode is back
+    s.d.refuse32 = false; clock += 5000; await s.x.tick();
+    assert.strictEqual(s.x.view().mode, 'AWD');
+    // the transfer case follows the VIP write (qualifier .. 00 E8): verified, RWD at once
+    s = await mk('on', 'g05', { rpm: 0, condition: 10 });
+    s.d.engine = true; s.d.vipToLmv = true;
+    await s.x.requestOff(); await s.x.requestOff();
+    assert.strictEqual(s.x.view().mode, 'RWD');
+    assert.strictEqual(s.x.view().modeFrom, 'lmv');
+    assert.strictEqual(s.events.filter((e) => e.event === 'command_accepted').pop().physicalEffect, 'verified_by_lmv');
+    assert(/transfer case reports it/.test(s.x.note), s.x.note);
+    assert(s.lines.some((l) => /read-back after the VIP write: DB32 qualifier 00E8 -> xDrive off/.test(l)));
+    // the read-back turned away: said in the log, the tab shows the request (not an old AWD)
+    s = await mk('on', 'g05', { rpm: 0, condition: 10 });
+    clock += 5000; await s.x.tick();
+    assert.strictEqual(s.x.view().mode, 'AWD');
+    s.d.engine = true; s.d.refuse32 = true;
+    await s.x.requestOff(); await s.x.requestOff();
+    assert.strictEqual(s.x.view().mode, 'REQUESTED');
+    assert(s.lines.some((l) => /^xdrive: read-back after the VIP write: DB32 not read \(transport refused/.test(l)), s.lines.join('\n'));
+    assert(s.lines.filter((l) => !/^xdrive-diagnostic /.test(l)).every((l) => l.length < 300), 'a long xDrive log line');
+
     // moving: no write
     s = await mk('on', 'g05', { rpm: 0, condition: 10, speed: 12 });
     s.d.engine = true;
@@ -299,8 +516,20 @@ async function xdriveChecks() {
     assert.strictEqual(s.x.view().mode, 'RWD');
     assert.strictEqual(s.x.view().modeFrom, 'lmv');
     assert(/transfer case reports it/.test(s.x.note), s.x.note);
-    // ...but not moving, not in D, not with the ignition off
-    for (const live of [{ speed: 4 }, { stage: 'D' }, { condition: 5, rpm: 0 }]) {
+    // ...and stationary in D on the brake (the owner's report): sent; not moving, not in R, not with the ignition off
+    {
+        const t = await mk('on', 'g01', { rpm: 700, condition: 10, stage: 'D' });
+        t.d.engine = true;
+        await t.x.requestOff(); await t.x.requestOff();
+        assert.deepStrictEqual(writes(t.d), ['dsc 2e db e1 00'], 'g01 stationary in D must send');
+    }
+    // the steering-wheel hold reads the BDC only with the ignition on and the car stationary
+    for (const [live, want] of [[{ rpm: 700, condition: 10 }, true], [{ rpm: 0, condition: 7 }, true], [{ rpm: 0, condition: 5 }, false],
+        [{ rpm: 0, condition: 2 }, false], [{ rpm: 700, condition: 10, speed: 1 }, false], [{ rpm: 0, condition: 7, speed: null }, false]]) {
+        const t = await mk('on', 'g01', live);
+        assert.strictEqual(t.x.wheelWindow(), want, 'wheelWindow ' + JSON.stringify(live));
+    }
+    for (const live of [{ speed: 4 }, { stage: 'R' }, { stage: 'D', speed: 1 }, { condition: 5, rpm: 0 }]) {
         const t = await mk('on', 'g01', Object.assign({ rpm: 700, condition: 10 }, live));
         t.d.engine = true;
         await t.x.requestOff(); await t.x.requestOff();
@@ -320,6 +549,17 @@ async function xdriveChecks() {
     assert.strictEqual(s.x.requested, false);
     assert(/480724/.test(s.x.note), s.x.note);
     assert.strictEqual(s.events.filter((e) => e.event === 'command_accepted').pop().physicalEffect, 'verified_by_lmv');
+    // the steering-wheel hold (cancel_hold.js): one hold = the confirm; off when on, back on when off, never moving
+    await s.x.triggerToggle();
+    assert.deepStrictEqual(writes(s.d), ['dsc 2e db e1 00', 'dsc 2e db e1 01', 'dsc 2e db e1 00'], 'hold with xDrive on: off');
+    assert.strictEqual(s.x.view().mode, 'RWD');
+    await s.x.triggerToggle();
+    assert.deepStrictEqual(writes(s.d).slice(2), ['dsc 2e db e1 00', 'dsc 2e db e1 01'], 'hold again: back on');
+    s.car.v.speed = 3;
+    await s.x.triggerToggle();
+    assert.strictEqual(writes(s.d).length, 4, 'a hold while moving sends nothing');
+    assert(/stationary/i.test(s.x.note), s.x.note);
+    s.car.v.speed = 0;
     // the engine off on the G01: DBE1 reads the value there too; the write is taken as before
     s = await mk('on', 'g01', { rpm: 0, condition: 7 });
     clock += 5000; await s.x.tick();
@@ -338,6 +578,25 @@ async function xdriveChecks() {
     s = await mk('on', 'g22', { rpm: 750, condition: 10 });
     await s.x.requestOff(); await s.x.requestOff();
     assert.deepStrictEqual(writes(s.d), [], 'sent with the engine running');
+
+    // the ICE G05 (VIP 0F2520): the job with the engine off and the ignition on, never while it runs
+    s = await mk('on', 'g05ice', { rpm: 800, condition: 10 });
+    s.d.engine = true;
+    assert.strictEqual(s.x.view().vipIndex, '0F2520');
+    await s.x.requestOff(); await s.x.requestOff();
+    assert.deepStrictEqual(s.d.calls.filter((c) => / 2e /.test(c)), [], 'sent with the engine running');
+    assert(/engine off/.test(s.x.note), s.x.note);
+    s.car.v.condition = 7; s.car.v.rpm = 0; s.d.engine = false;
+    await s.x.requestOff(); await s.x.requestOff();
+    assert.deepStrictEqual(s.d.calls.filter((c) => / 2e /.test(c)), ['vip 2e db 2f 00']);
+    assert.strictEqual(s.x.noteType, 'go');
+    assert(/start the engine without switching the ignition off/.test(s.x.note), s.x.note);
+    assert(!s.d.calls.some((c) => /^dsc (2e|10|11)/.test(c)), 'sent something to the IB: ' + s.d.calls);
+    // its NRC 33 says the engine runs (an rpm the car still reports while it stops), not an unlock
+    s = await mk('on', 'g05ice', { rpm: 0, condition: 7 });
+    s.d.engine = true;
+    await s.x.requestOff(); await s.x.requestOff();
+    assert(/engine is running/.test(s.x.note) && !/unlock/.test(s.x.note), s.x.note);
 
     // a VIP that wants security access (G05, issue #52): said plainly, nothing recorded as done
     s = await mk('on', 'g05vip33', { rpm: 0, condition: 10 });
@@ -365,6 +624,12 @@ async function xdriveChecks() {
     await s.x.requestOff(); await s.x.requestOff();
     assert.deepStrictEqual(writes(s.d), ['dsc 2e db e1 00']);
 
+    // NRC 33 with the engine off and every check green (G26 outside diagnostic mode, issue #63): the tab says
+    // to try diagnostic mode, nothing recorded as done
+    s = await mk('on', 'dsc33');
+    await s.x.requestOff(); await s.x.requestOff();
+    assert(/DSC refused: .*diagnostic mode: press Start 3 times without the brake/.test(s.x.note), s.x.note);
+    assert.strictEqual(s.x.requested, false);
     // the DSC refuses the write (e.g. parking brake off): shown, nothing recorded as done
     s = await mk('on', 'refuse');
     await s.x.requestOff(); await s.x.requestOff();
@@ -619,7 +884,8 @@ async function xdriveChecks() {
     s.d.calls.length = 0; s.d.maxInflight = 0;
     await Promise.all([s.tune.refresh(), s.tune.refresh()]);
     assert.strictEqual(s.d.maxInflight, 1, 'two refreshes overlapped');
-    assert.strictEqual(s.d.calls.filter((c) => c.startsWith('2c')).length, 1);
+    assert.strictEqual(s.d.calls.filter((c) => c === '2c 03 f3 01').length, 1);
+    assert.strictEqual(s.d.calls.filter((c) => c.startsWith('2c 02')).length, 1);
     const pending = s.tune.refresh();
     assert.strictEqual(s.tune.view().busy, true);
     await s.tune.applyBurbles(false);
@@ -630,5 +896,7 @@ async function xdriveChecks() {
     assert.strictEqual(s.tune.verified, true);
 
     await xdriveChecks();
-    console.log('Live Adjustments tune checks passed (off / MHD echo / cooling rpm gate / BM3 read-back + ASD / wrong tune / untuned / late link / one request at a time / xDrive).');
+    await cancelHoldChecks();
+    pinChecks();
+    console.log('Live Adjustments tune checks passed (off / MHD echo / cooling rpm gate / BM3 read-back + ASD / wrong tune / untuned / late link / one request at a time / xDrive / Engine Map PIN).');
 })().catch((e) => { console.error(e); process.exit(1); });

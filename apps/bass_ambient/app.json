@@ -11,8 +11,8 @@
     "ID8"
   ],
   "requires": {
-    "idrive7-renderd": "2.1.7",
-    "mgu-inputgate": "1.0.0",
+    "idrive7-renderd": "2.1.18",
+    "mgu-inputgate": "1.1.0",
     "bass-tap": "0.1.0"
   },
   "autostart": true,

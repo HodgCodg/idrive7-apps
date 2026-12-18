@@ -2,7 +2,8 @@
 
 // Kit runtime (display.js, renderd.js, mgu.js Settings) against a stand-in mgu-render on a Unix socket: the
 // unchanged-frame skip and its keepalive, a sheet that throws, X_STATE front flips, a reconnect after a cut
-// message, the theme kept on a fresh install. No SDK, renderer or car needed:
+// message, the theme kept on a fresh install; signals.js's queue of native calls against a stand-in someip module.
+// No SDK, renderer or car needed:
 //   node kit/tools/test_runtime.js
 
 const assert = require('assert');
@@ -18,7 +19,7 @@ const { Display } = require('../runtime/display');
 const { RenderClient } = require('../runtime/renderd');
 const themes = require('../runtime/themes');
 
-const FRAME = 7, READY = 101, TICK = 102, TOUCH = 105, X_READY = 0x4d520101, X_STATE = 0x4d520102, X_CCU = 0x4d520103;
+const FRAME = 7, CLAIM = 9, READY = 101, TICK = 102, TOUCH = 105, X_READY = 0x4d520101, X_STATE = 0x4d520102, X_CCU = 0x4d520103;
 const uncaught = [];
 process.on('uncaughtException', (e) => uncaught.push(e));     // (else node exits, as mgu.js does on the car)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -36,14 +37,16 @@ async function waitFor(fn, ms) {
 // the renderer's side: the app's FRAMEs (time of each, a TICK back for each), READY on connect (onConn)
 let onConn = null;
 const server = net.createServer((s) => {
-    const c = { s, frames: [], buf: Buffer.alloc(0), send: (t, p) => s.write(msg(t, p)) };
+    const c = { s, frames: [], claims: [], buf: Buffer.alloc(0), send: (t, p) => s.write(msg(t, p)) };
     s.on('data', (d) => {
         c.buf = Buffer.concat([c.buf, d]);
         while (c.buf.length >= 8) {
             const t = c.buf.readUInt32LE(0), n = c.buf.readUInt32LE(4);
             if (c.buf.length < 8 + n) break;
+            const body = c.buf.slice(8, 8 + n);
             c.buf = c.buf.slice(8 + n);
             if (t === FRAME) { c.frames.push(Date.now()); c.send(TICK, u32(c.frames.length, 0)); }
+            if (t === CLAIM) c.claims.push(body.readUInt32LE(0));
         }
     });
     s.on('error', () => {});
@@ -150,6 +153,24 @@ test('not in front, then in front (not on screen yet) within 1.5 s: the app stay
     } finally { t.end(); }
 });
 
+test('ctx.onTouch: a gesture the app takes gets every move and no tap; one it does not take taps as before', async () => {
+    const t = await setup(), d = t.d;
+    try {
+        const seen = [], taps = [];
+        d.onTouch = (phase, x, y) => { seen.push([phase, x, y]); return phase === 1 ? x < 500 : true; };
+        d.onTap = (x, y) => { taps.push([x, y]); };
+        d._touch(1, 300, 300); d._touch(2, 320, 310); d._touch(2, 360, 330); d._touch(3, 360, 330);
+        await sleep(20);
+        assert.deepStrictEqual(seen, [[1, 300, 300], [2, 320, 310], [2, 360, 330], [3, 360, 330]], 'taken: every move to the app');
+        assert.strictEqual(taps.length, 0, 'taken: no tap');
+        seen.length = 0;
+        d._touch(1, 900, 300); d._touch(3, 900, 300);
+        await sleep(20);
+        assert.deepStrictEqual(seen, [[1, 900, 300]], 'not taken: only asked on the down');
+        assert.deepStrictEqual(taps, [[900, 300]], 'not taken: a tap as before');
+    } finally { t.end(); }
+});
+
 test('a connection cut in the middle of a message: the next connection\'s READY is read', async () => {
     let n = 0;
     onConn = (c) => {
@@ -241,6 +262,61 @@ test('settings: aliases, "when" and "group" (the drawn settings sheet), "hidden"
     const r = new Proxy({}, { get: (o, k) => (k === 'extra' ? 0 : () => 40) });
     sh.draw(r, { bg: '#000', text: '#fff', dim: '#888', sel: '#00f' });
     assert.strictEqual(sh.focus, labels().length - 1);
+    // the app's own rows (ctx.settingsRow) at the very bottom; one opens its sheet in the settings' place, whose
+    // Back ('close', from the controller or a tap) returns to the settings, not out of them
+    const child = { drawn: 0, moved: 0, draw() { this.drawn++; return [{ x: 0, y: 0, w: 10, h: 10, act: () => 'close' }]; }, move(d) { this.moved += d; }, press: () => null, back: () => 'close' };
+    const sx = listSheet(st, null, { extra: () => [{ label: 'Logs', value: () => 'lately', open: () => child }] });
+    const rows = sx.rows(), last = rows[rows.length - 1];
+    assert.deepStrictEqual([last.label, last.value, last.kind], ['Logs', 'lately', 'more'], 'the extra row last');
+    sx.focus = rows.length - 1; sx.choose();
+    assert.strictEqual(sx.child, child, 'the row opens its sheet');
+    sx.move(2);
+    const tg = sx.draw(r, { bg: '#000', text: '#fff', dim: '#888', sel: '#00f' });
+    assert.deepStrictEqual([child.drawn, child.moved, sx.focus], [1, 2, rows.length - 1], 'drawn and moved by the child');
+    assert.strictEqual(await tg[0].act(), null, "a child tap's 'close': not out of the settings");
+    assert.strictEqual(sx.child, null, 'back on the settings');
+    sx.choose(); assert.strictEqual(await sx.back(), null); assert.strictEqual(sx.child, null, 'its Back: the settings');
+    assert.strictEqual(sx.back(), 'close', 'then out');
+    sx.group = 'Tiles'; assert(!sx.rows().some((x) => x.label === 'Logs'), 'not inside a group');
+    // a child that throws while drawing: dropped (the error for display.js's log), the settings drawn next
+    sx.group = null;
+    const broken = { draw() { throw new Error('boom'); }, move() {}, press: () => null, back: () => 'close' };
+    const sb = listSheet(st, null, { extra: () => [{ label: 'Logs', open: () => broken }] });
+    sb.focus = sb.rows().length - 1; sb.choose();
+    assert.throws(() => sb.draw(r, { bg: '#000', text: '#fff', dim: '#888', sel: '#00f' }), /boom/, 'its error goes up to be logged');
+    assert.strictEqual(sb.child, null, 'the child dropped');
+    sb.draw(r, { bg: '#000', text: '#fff', dim: '#888', sel: '#00f' });
+    // an extra row whose list fails: the settings without it
+    const sc = listSheet(st, null, { extra: () => { throw new Error('no rows'); } });
+    assert(sc.rows().length > 0 && !sc.rows().some((x) => x.label === 'Logs'), 'a failing extra list: the settings still');
+});
+
+test('settings: a number kept in kW / °C shown in the unit chosen ("unitBy", issue #173)', async () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'runtime', 'mgu.js'), 'utf8').replace(/\r\n/g, '\n');
+    const cls = src.match(/class Settings[\s\S]*?\n}\n/)[0];
+    const dd = path.join(dir, 'unitby');
+    fs.mkdirSync(dd);
+    const S = new Function('fs', 'path', 'DATA_DIR', 'log', cls + '\nreturn Settings;')(fs, path, dd, { warn() {}, error() {} });
+    const schema = [
+        { key: 'powerUnit', label: 'Power unit', type: 'choice', default: 'kw', options: [['kw', 'kW'], ['hp', 'hp'], ['ps', 'PS']] },
+        { key: 'tempUnit', label: 'Temperature unit', type: 'choice', default: 'c', options: [['c', 'Celsius'], ['f', 'Fahrenheit']] },
+        { key: 'maxPower', label: 'Max power', type: 'number', unit: 'kW', unitBy: 'powerUnit', units: { hp: { unit: 'hp', mul: 1.34102 }, ps: { unit: 'PS', mul: 1.35962 } }, default: 215, steps: [200, 215] },
+        { key: 'oilWarn', label: 'Oil temp warning', type: 'number', unit: '°C', unitBy: 'tempUnit', units: { f: { unit: '°F', mul: 1.8, add: 32 } }, default: 125, steps: [120, 125], labels: { 120: 'Low' } },
+    ];
+    const st = new S(schema);
+    assert.deepStrictEqual([st.display('maxPower'), st.display('oilWarn')], ['215 kW', '125 °C']);
+    st.set('powerUnit', 'hp'); st.set('tempUnit', 'f');
+    assert.deepStrictEqual([st.display('maxPower'), st.display('oilWarn')], ['288 hp', '257 °F']);
+    st.set('powerUnit', 'ps');
+    assert.strictEqual(st.display('maxPower'), '292 PS');
+    assert.strictEqual(st.get('maxPower'), 215, 'kept in kW');
+    const { listSheet } = require(path.join(__dirname, '..', 'runtime', 'sheet.js'));
+    const sh = listSheet(st, null, {});
+    sh.focus = 2; sh.choose();
+    assert.deepStrictEqual(sh.rows().map((r) => r.label), ['272 PS', '292 PS'], 'the value list in the unit chosen');
+    sh.back();
+    sh.focus = 3; sh.choose();
+    assert.deepStrictEqual(sh.rows().map((r) => r.label), ['Low', '257 °F'], 'a value\'s own label stays');
 });
 
 test('a new scale keeps the uploads (the renderer keeps them), a new size sends them again', async () => {
@@ -254,6 +330,159 @@ test('a new scale keeps the uploads (the renderer keeps them), a new size sends 
         g.place(Object.assign({}, pl, { w: pl.w - 8 }));
         assert.deepStrictEqual([g.sent.atlas.size, g.sent.ramp.size, g.sent.image.size], [0, 0, 0], 'a new size');
     } finally { t.end(); }
+});
+
+test('in front without the controller (another renderer held it at connect): connected again, the controller then', async () => {
+    const t = await setup();
+    try {
+        // the renderer offering no controller on this connection, as when the Store's renderer held it
+        let conns = 0, now = null;
+        onConn = (c) => { conns++; now = c; c.send(X_READY, u32(1, 1, 7)); c.send(READY, u32(4, 1920, 720, 1)); };
+        t.d.gpu.info.controller = false; t.d.ctlTryT = 0;
+        t.c.send(X_STATE, u32(1, 0, 1));
+        assert(await waitFor(() => conns === 1 && t.d.gpu.ready && t.d.gpu.info && t.d.gpu.info.controller, 3000), 'connected again at once, the controller offered');
+        assert(await waitFor(() => t.d.gpu.grabbing, 1000), 'and taken');
+        // not again within 30 s, nor with the controller there
+        now.send(X_STATE, u32(1, 0, 1)); await sleep(200);
+        assert.strictEqual(conns, 1, 'once');
+        assert.strictEqual(t.d.ctlTries, 1, 'one try counted');
+    } finally { t.end(); }
+});
+
+test('an app that draws only on changes: its claims reach a new connection and a renderer that puts it in front, with no new frame', async () => {
+    const t = await setup();
+    try {
+        page(t.d, 10);
+        assert(await waitFor(() => t.c.claims.length && t.c.claims[t.c.claims.length - 1] > 0), 'the page claimed');
+        let now = null;
+        onConn = (c) => { now = c; c.send(X_READY, u32(1, 1, 7)); c.send(READY, u32(4, 1920, 720, 1)); };
+        t.d.gpu.info.controller = false; t.d.ctlTryT = 0;
+        t.c.send(X_STATE, u32(1, 0, 1));
+        assert(await waitFor(() => now && t.d.gpu.ready && t.d.gpu.info && t.d.gpu.info.controller, 3000), 'connected again');
+        assert(await waitFor(() => now.claims.length && now.claims[now.claims.length - 1] > 0, 1000),
+            'the new connection has the page\'s claims without a new frame (' + JSON.stringify(now.claims) + ')');
+    } finally { t.end(); }
+});
+
+test('no controller gate: the car\'s FrontCCU messages drive the screen, north and west left to the HMI', async () => {
+    const t = await setup();
+    try {
+        let fn = null, watched = 0;
+        t.d.frontCcu({ watch: (iface, inst, h) => { watched++; fn = h.statusRotaryEncoderState; return Promise.resolve({}); } });
+        const got = [], ccu = t.d._ccu.bind(t.d);
+        t.d._ccu = (v) => { got.push(v); ccu(v); };
+        t.d.gpu.info.controller = false; t.d.ctlTries = 3;
+        t.c.send(X_STATE, u32(1, 0, 1));
+        assert(await waitFor(() => fn, 1000), 'watched once in front without the controller');
+        fn({ frontRotaryEncoderOperation: 7, frontRotaryEncoderPushButton: 'DREHGEBER_KURZ_GEDRUECKT', frontRotaryEncoderDeflection: 'WEST_KURZ_GEDRUECKT' });
+        fn({ frontRotaryEncoderOperation: 8, frontRotaryEncoderPushButton: 'KEINE_BETAETIGUNG', frontRotaryEncoderDeflection: 'SUED_KURZ_GEDRUECKT' });
+        assert.deepStrictEqual(got.map((v) => [v.frontRotaryEncoderOperation, v.frontRotaryEncoderPushButton, v.frontRotaryEncoderDeflection]), [[7, 1, 0], [8, 0, 7]]);
+        t.d.gpu.info.controller = true;
+        fn({ frontRotaryEncoderOperation: 9, frontRotaryEncoderPushButton: 0, frontRotaryEncoderDeflection: 0 });
+        assert.strictEqual(got.length, 2, 'not with the gate\'s controller');
+        t.c.send(X_STATE, u32(1, 0, 1)); await sleep(100);
+        assert.strictEqual(watched, 1, 'one watch');
+    } finally { t.end(); }
+});
+
+test('the gate\'s controller: the car\'s FrontCCU messages in between lose no knob step', async () => {
+    const t = await setup();
+    try {
+        let fn = null;
+        t.d.frontCcu({ watch: (iface, inst, h) => { fn = h.statusRotaryEncoderState; return Promise.resolve({}); } });
+        t.d.gpu.info.controller = false; t.d.ctlTries = 3;
+        t.c.send(X_STATE, u32(1, 0, 1));
+        assert(await waitFor(() => fn, 1000), 'watched');
+        t.d.gpu.info.controller = true;
+        const steps = [];
+        t.d._ring = () => [{ k: 'a' }, { k: 'b' }, { k: 'c' }, { k: 'd' }];
+        t.d._focus = (p) => { t.d.focusKey = p && p.k; steps.push(p && p.k); };
+        t.d._repaint = () => {};
+        t.d.focusKey = 'a';
+        for (const k of [10, 11, 12]) {
+            t.d._ccu({ frontRotaryEncoderOperation: k, frontRotaryEncoderPushButton: 0, frontRotaryEncoderDeflection: 0 });
+            fn({ frontRotaryEncoderOperation: k, frontRotaryEncoderPushButton: 'KEINE_BETAETIGUNG', frontRotaryEncoderDeflection: 'MITTELSTELLUNG' });
+        }
+        assert.deepStrictEqual(steps, ['b', 'c'], 'each step after the first moves the focus');
+    } finally { t.end(); }
+});
+
+test('iDrive 8 (the Store\'s renderer offers no controller there): never connected again for it', async () => {
+    const t = await setup();
+    try {
+        let conns = 0;
+        onConn = () => { conns++; };
+        t.d.gpu.screen = { w: 2880, h: 960 }; t.d.gpu.info.controller = false; t.d.ctlTryT = 0; t.d.ctlTries = 0;
+        t.d._ctlRetry(t.d.gpu);
+        await sleep(300);
+        assert.strictEqual(conns, 0, 'no new connection');
+        assert.strictEqual(t.d.ctlTries, 0, 'no try counted');
+    } finally { t.end(); }
+});
+
+/* signals.js: one native call at a time, method calls (urgent: UDS) ahead of the watch() set-ups waiting, and never
+ * so many urgent calls in a row that the set-ups are shut out. A copy of signals.js, with its interface configs in
+ * someipdefs/ next to it, against a stand-in for the native someip module that logs each native call as the queue
+ * lets it through: 'call', 'build <interface>', 'avail <interface>', 'sub <field>'. */
+const URGENT_RUN = 4;
+function signalsWithFakeNative() {
+    const app = path.join(dir, 'signals-' + cases.length + '-' + Date.now()), kit = path.join(app, 'javascript', 'kit');
+    fs.mkdirSync(kit, { recursive: true });
+    fs.mkdirSync(path.join(app, 'someipdefs'));                      // signals.js DIRS: kit/../../someipdefs
+    ['test.Uds', 'test.Cds', 'test.Gear'].forEach((n) =>
+        fs.writeFileSync(path.join(app, 'someipdefs', n.replace(/\./g, '_') + '.json'), JSON.stringify({ name: n, fields: {} })));
+    const file = path.join(kit, 'signals.js');
+    fs.copyFileSync(path.join(__dirname, '..', 'runtime', 'signals.js'), file);
+    const log = [];
+    const native = (what, v) => { log.push(what); return new Promise((r) => setImmediate(() => r(v))); };
+    const fake = {
+        buildProxy: (cfg) => native('build ' + cfg.name, {
+            init: () => Promise.resolve(),
+            callMethod: () => native('call', {}),
+            subscribeToAvailability: () => { log.push('avail ' + cfg.name); return null; },
+            subscribe: (o) => native('sub ' + o.name),
+            isAvailable: () => true,
+            getValue: () => Promise.resolve({}),
+        }),
+    };
+    const Module = require('module'), load = Module._load;
+    Module._load = function (request) { return request === 'someip' ? fake : load.apply(this, arguments); };
+    try { return { sig: require(file), log }; } finally { Module._load = load; }
+}
+
+test('signals: a method call goes ahead of the watch() set-ups waiting', async () => {
+    const { sig, log } = signalsWithFakeNative();
+    const uds = await sig.proxy('test.Uds', '1');
+    log.length = 0;
+    const watches = ['test.Cds', 'test.Gear'].map((n) => sig.watch(n, '1', { a: () => {}, b: () => {} }));
+    await sig.call(uds, 'read');
+    // (the first set-up was already running when the call came)
+    assert(log.indexOf('call') === 1, 'the call ran as native call ' + (log.indexOf('call') + 1) + ': ' + log.join(', '));
+    const w = await Promise.all(watches);
+    assert(w.every((x) => !x.error && x.available), JSON.stringify(w.map((x) => x.error)));
+});
+
+test('signals: watch() set-ups still go while method calls keep the urgent lane full', async () => {
+    const { sig, log } = signalsWithFakeNative();
+    const uds = await sig.proxy('test.Uds', '1');
+    log.length = 0;
+    // three UDS readers, each asking again as soon as its answer comes: the urgent lane is never empty
+    let stop = false, calls = 0;
+    const reader = async () => { while (!stop && calls < 400) { calls++; await sig.call(uds, 'read'); } };
+    const readers = [reader(), reader(), reader()];
+    for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
+    const from = log.length;
+    const w = await sig.watch('test.Cds', '1', { rpm: () => {}, gear: () => {} });
+    stop = true;
+    await Promise.all(readers);
+    assert(!w.error && w.available, 'watch: ' + w.error);
+    // its set-ups in order (the proxy, its availability, a subscribe per field), each after at most URGENT_RUN calls
+    const after = log.slice(from), runs = [];
+    let run = 0;
+    after.forEach((x) => { if (x === 'call') run++; else { runs.push(run); run = 0; } });
+    assert.deepStrictEqual(after.filter((x) => x !== 'call'), ['build test.Cds', 'avail test.Cds', 'sub rpm', 'sub gear']);
+    assert(runs.every((n) => n <= URGENT_RUN), 'calls in a row before each set-up: ' + runs.join(', ') + ' (at most ' + URGENT_RUN + ')');
+    assert(calls < 40, 'the watch done within ' + calls + ' calls');
 });
 
 (async () => {

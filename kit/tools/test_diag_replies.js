@@ -17,12 +17,15 @@ for (const f of fs.readdirSync(path.join(root, 'apps/live_adjustments')).filter(
     fs.copyFileSync(path.join(root, 'apps/live_adjustments', f), path.join(src, f));
 }
 fs.copyFileSync(path.join(root, 'kit/runtime/diag.js'), path.join(src, 'kit/diag.js'));
+fs.copyFileSync(path.join(root, 'kit/runtime/condition.js'), path.join(src, 'kit/condition.js'));
 const any = 'module.exports = (o) => new Proxy(o, { get: (t, k) => (k in t ? t[k] : () => 0) });\n';
 fs.writeFileSync(path.join(src, 'kit/any.js'), any);
 fs.writeFileSync(path.join(src, 'kit/mgu.js'), 'module.exports = { run(app) { module.exports.app = app; } };\n');
 fs.writeFileSync(path.join(src, 'kit/gauges.js'), 'module.exports = require("./any")({ TOP: 60, BOTTOM: 500, MARGIN: 12, pageBottom: () => 500 });\n');
 fs.writeFileSync(path.join(src, 'kit/canvas.js'), 'class Canvas { constructor() { return require("./any")({ own: true }); } }\nmodule.exports = { Canvas };\n');
 fs.writeFileSync(path.join(src, 'kit/car.js'), 'module.exports = class { data() { return { demo: true }; } };\n');
+fs.writeFileSync(path.join(src, 'kit/record.js'), 'module.exports = { OP: {} };\n');           // the silencer picture (muffler_img.js)
+fs.writeFileSync(path.join(src, 'kit/i18n.js'), 'module.exports = { t: (s) => s, getLanguage: () => "en" };\n');
 process.on('exit', () => fs.rmSync(src, { recursive: true, force: true }));
 
 const { Diag } = require(path.join(src, 'kit/diag'));
@@ -42,7 +45,7 @@ function bus(respond) {
     const d = new Diag({ call: async (p, m, a) => {
         const data = Array.from(a.udsData);
         sent.push([a.serviceID].concat(data));
-        (respond(a.serviceID, data) || []).forEach((uds, i) => setTimeout(() => d.emit('frame', { ecu: a.targetAddress, uds }), 2 + i * 2));
+        (respond(a.serviceID, data, a.targetAddress) || []).forEach((uds, i) => setTimeout(() => d.emit('frame', { ecu: a.targetAddress, uds }), 2 + i * 2));
         return 'NO_ERROR';
     } }, log);
     d.p = {}; d.available = true;
@@ -80,7 +83,7 @@ const echo = (sid, data) => [sid + 0x40].concat(data);
     const buttons = [];
     UI.draw(anyOf({ own: true }), anyOf({ TOP: 60, BOTTOM: 500, MARGIN: 12, pageBottom: () => 500,
         button: (cv, t, x, y, w, h, label, run, o) => buttons.push([label, !!o.busy]) }), anyOf({}), c.view(), {});
-    assert.deepStrictEqual(buttons, [['Open', true], ['Close', true], ['OEM', false]], 'only OEM stays pressable while a command is in flight');
+    assert.deepStrictEqual(buttons, [['Open', true], ['Close', true], ['OEM', false], ['Drive mode', true]], 'only OEM stays pressable while a command is in flight');
     await later(10);
     assert.deepStrictEqual(b.sent.filter((s) => s[0] === 0x2F), [OPEN], 'a second flap command went out while one was in flight');
     b.d.emit('frame', { ecu: 0x12, uds: [0x6F, 0x60, 0xFD, 0x03, 0x03, 0xE8] });
@@ -151,7 +154,7 @@ const echo = (sid, data) => [sid + 0x40].concat(data);
     assert(REFRESH_KEYS.every((k) => keys.includes(k)), 'REFRESH_KEYS names a key that is not a setting: ' + REFRESH_KEYS);
     const sent = [];
     let onResp, awake = true;
-    const signals = { proxy: async () => ({}), on: async (p, n, fn) => { onResp = fn; }, onAvailable: async (p, fn) => fn(true),
+    const signals = { watch: async () => ({}), proxy: async () => ({}), on: async (p, n, fn) => { onResp = fn; }, onAvailable: async (p, fn) => fn(true),
         call: async (p, m, a) => {
             sent.push(a.serviceID);
             const did = [...a.udsData].slice(0, 2);
@@ -185,6 +188,65 @@ const echo = (sid, data) => [sid + 0x40].concat(data);
     n = sent.length;
     await set('theme', 'ice');
     assert.strictEqual(sent.length, n, 'found again: a theme change sends nothing');
-    console.log('Diag reply checks passed (flap echo + busy gate / DID echo + flap probe / MHD echo / settings refresh).');
+    // 4. A G-series V8 (DME8FF_R at 0x12, DME8FF_L at 0x13, #214): each unit drives its bank's flap, both are sent it.
+    //    A unit that refuses 60FD but has the controlled flap (22 631E) gets 2F 611E; OEM hands back what took it.
+    Mg1ElAgk.armed = true;
+    let refuse60 = 0;                           // the unit that refuses 2F 60FD 03 (the controlled flap running)
+    const v8 = (sid, data, to) => {
+        if (sid === 0x22) {
+            const did = (data[0] << 8) | data[1];
+            if (did === 0xF150) return to === 0x12 ? [[0x62, 0xF1, 0x50, 0x0F, 0x24, 0x2C]] : [[0x62, 0xF1, 0x50, 0x0F, 0x24, 0x2E]];
+            if (did === 0x62FD || did === 0x64FD || did === 0x631E) return [[0x62, data[0], data[1], 0x00, 0x00]];
+            return [[0x7F, 0x22, 0x31]];
+        }
+        if (sid === 0x2F && data[0] === 0x60 && data[2] === 0x03 && to === refuse60) return [[0x7F, 0x2F, 0x22]];
+        if (sid === 0x2F) return [echo(sid, data)];
+        return null;
+    };
+    b = bus(v8);
+    const id8 = await b.link.identifyDme();
+    assert.strictEqual(id8.twin, true);
+    assert.deepStrictEqual(id8.elAgk.units, ['12 el ger', '13 el ger']);
+    assert.strictEqual(Mg1ElAgk.match(id8), true);
+    b.sent.length = 0;
+    r = await Mg1ElAgk.open(b.link);
+    assert.strictEqual(r.accepted, true);
+    assert.strictEqual(r.detail, '12: accepted, 13: accepted');
+    assert.deepStrictEqual(b.sent, [[0x2F, 0x60, 0xFD, 0x03, 0x03, 0xE8], [0x2F, 0x60, 0xFD, 0x03, 0x03, 0xE8]]);
+    refuse60 = 0x13; b.sent.length = 0;
+    r = await Mg1ElAgk.open(b.link);
+    assert.strictEqual(r.detail, '12: accepted, 13: accepted (controlled flap)');
+    assert.deepStrictEqual(b.sent.slice(1), [[0x2F, 0x60, 0xFD, 0x03, 0x03, 0xE8], [0x2F, 0x61, 0x1E, 0x03, 0x20, 0x00]], '100 % = 8192');
+    b.sent.length = 0;
+    r = await Mg1ElAgk.closed(b.link);
+    assert.deepStrictEqual(b.sent.slice(-1), [[0x2F, 0x61, 0x1E, 0x03, 0x00, 0x00]], 'closed = 0 %');
+    b.sent.length = 0;
+    r = await Mg1ElAgk.oem(b.link);
+    assert.strictEqual(r.accepted, true);
+    assert.deepStrictEqual(b.sent, [[0x2F, 0x60, 0xFD, 0x00], [0x2F, 0x60, 0xFD, 0x00], [0x2F, 0x61, 0x1E, 0x00]], 'OEM hands back the controlled flap it took');
+    b.sent.length = 0;
+    await Mg1ElAgk.oem(b.link);
+    assert.deepStrictEqual(b.sent, [[0x2F, 0x60, 0xFD, 0x00], [0x2F, 0x60, 0xFD, 0x00]], 'then only 60FD');
+    // #170 (G82 S58, one unit with the controlled flap): 60FD and 611E both refused, the message names both answers
+    b = bus((sid, data, to) => (to === 0x13 ? assert.fail('0x13 asked on a six') : sid === 0x22
+        ? (data[0] === 0xF1 && data[1] === 0x50 ? [[0x62, 0xF1, 0x50, 0x0F, 0x26, 0xE8]] : (data[0] === 0x62 || data[0] === 0x64 || data[0] === 0x63) ? [[0x62, data[0], data[1], 0, 0]] : [[0x7F, 0x22, 0x31]])
+        : sid === 0x2F && data[2] === 0x03 ? [[0x7F, 0x2F, data[0] === 0x60 ? 0x22 : 0x31]] : [echo(sid, data)]));
+    const idS58 = await b.link.identifyDme();
+    assert.deepStrictEqual(idS58.elAgk.units, ['12 el ger']);
+    r = await Mg1ElAgk.closed(b.link);
+    assert.strictEqual(r.accepted, false);
+    assert.strictEqual(r.detail, '60FD conditions not correct, 611E out of range');
+    // a six-cylinder (one unit): 0x13 is never asked, the command goes to 0x12 only as before
+    b = bus((sid, data, to) => (to === 0x13 ? assert.fail('0x13 asked on a six') : sid === 0x22
+        ? (data[0] === 0xF1 && data[1] === 0x50 ? [[0x62, 0xF1, 0x50, 0x0F, 0x23, 0x00]] : data[0] === 0x62 || data[0] === 0x64 ? [[0x62, data[0], data[1], 0, 0]] : [[0x7F, 0x22, 0x31]])
+        : [echo(sid, data)]));
+    const id6 = await b.link.identifyDme();
+    assert.deepStrictEqual(id6.elAgk.units, ['12 el']);
+    b.sent.length = 0;
+    r = await Mg1ElAgk.open(b.link);
+    assert.strictEqual(r.detail, 'DME accepted');
+    assert.deepStrictEqual(b.sent, [[0x2F, 0x60, 0xFD, 0x03, 0x03, 0xE8]]);
+
+    console.log('Diag reply checks passed (flap echo + busy gate / DID echo + flap probe / MHD echo / settings refresh / V8 both units + controlled flap).');
     process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -4,8 +4,6 @@
     "path": "apps/*",
     "manifest": "app.json",
     "icon": "icon.png",
-    "mguHmi": ["ID7"],
-    "requires": { "idrive7-renderd": "2.1.7", "mgu-inputgate": "1.0.0" },
     "build": {
       "python": "kit/tools/build.py",
       "args": ["{id}"],
@@ -21,43 +19,32 @@
       "id": "idrive7-renderd",
       "path": "kit/renderd/prebuilt",
       "title": "GPU renderer",
-      "description": "The apps' own GPU renderer (mgu-render): draws them at 60 fps, beside the MGU Store's Renderer; installed with the apps",
-      "provides": "renderer",
-      "mguHmi": ["ID7"]
+      "description": "The apps' own GPU renderer (mgu-render): draws them at 60 fps, beside the MGU Store's Renderer; installed with the apps (iDrive 7 and iDrive 8)",
+      "texts": {
+        "zh-CN": {
+          "title": "GPU 渲染器",
+          "description": "应用自带的 GPU 渲染器（mgu-render），以 60 帧/秒绘制界面，可与 MGU Store 的渲染器同时运行。随应用安装，支持 iDrive 7 和 iDrive 8。"
+        }
+      },
+      "mguHmi": ["ID7", "ID8"]
     },
     {
       "id": "mgu-inputgate",
-      "path": "kit/renderd/prebuilt",
-      "version": "1.0.0",
+      "path": "kit/renderd/inputgate/tool",
       "title": "Controller gate",
-      "description": "Lets the apps have the iDrive controller (tabs, page buttons, settings, Doom); loads into the HMI at the next start",
+      "description": "Lets the apps have the iDrive controller (tabs, page buttons, settings, Doom); loads into the HMI at the next start (iDrive 7 and iDrive 8)",
+      "texts": {
+        "zh-CN": {
+          "title": "控制器门控",
+          "description": "让应用接收 iDrive 控制器操作，用于切换标签、操作页面按钮和设置，以及游玩 Doom。下次启动时加载到 HMI，支持 iDrive 7 和 iDrive 8。"
+        }
+      },
       "needs": ["renderer"],
       "optional": false,
-      "mguHmi": ["ID7"],
-      "preload": {
-        "library": "mgu-inputgate.so",
-        "unit": "hmi.service",
-        "process": "HmiMain3D",
-        "strikes": 2,
-        "checkAfterSeconds": 120,
-        "healthySeconds": 60
-      }
+      "uninstallable": true,
+      "mguHmi": ["ID7", "ID8"]
     },
-    {
-      "id": "car-browser-gpu",
-      "path": "native/car-browser/gpu-access",
-      "title": "GPU video decoding for apps",
-      "description": "Lets apps use the head unit's GPU render node for hardware video decoding (as CarPlay does); Car Browser uses it. The display device stays the system's",
-      "optional": true,
-      "mguHmi": ["ID7"]
-    },
-    {
-      "id": "bass-tap",
-      "path": "native/bass-tap",
-      "title": "Bass tap",
-      "description": "Hears the bass of the music for Bass Ambient (the song-recognition audio port, read only while its Bass animation runs)",
-      "optional": true,
-      "mguHmi": ["ID7"]
-    }
+    {"id": "car-browser-gpu", "path": "native/car-browser/gpu-access", "title": "GPU video decoding for apps", "description": "Lets apps use the head unit's GPU render node for hardware video decoding (as CarPlay does); Car Browser uses it. The display device stays the system's", "optional": true, "mguHmi": ["ID7"]},
+    {"id": "bass-tap", "path": "native/bass-tap", "title": "Bass tap", "description": "Hears the bass of the music for Bass Ambient (the song-recognition audio port, read only while its Bass animation runs)", "optional": true, "mguHmi": ["ID7"]}
   ]
 }

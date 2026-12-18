@@ -21,10 +21,4 @@ the upper lights flash the lower colour.
 
 **Status: not yet tried on a car.** The route to sink 256 and the capture are the unproven parts.
 
-On this branch (hba-assist) the app runs on this repository's older kit, which the other apps share and which is
-left as it is: `condition.js` is a copy of the newer kit's, `compat.js` has the newer kit's `G.segment`, and the strobe
-sequencer's arrow glow is left out where the canvas has no `fill`. This kit starts no background work, so the
-colours by driving mode, the door red and Bass begin once the app has been opened (Ambient config does them from
-the head unit's start).
-
 Tests: `node kit/tools/test_bass_ambient.js`. Tap on a PC: `BASS_TAP_SOCK=/tmp/b.sock BASS_TAP_PCM=default ./bass-tap`.
