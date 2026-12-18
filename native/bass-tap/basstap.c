@@ -18,7 +18,8 @@
  *     L <level 0..1> <beat 0|1> <bass dBFS> <full dBFS>\n
  * and every second  M shm <buffer name> | M pcm <port> | M none.
  * A client may send commands (one a line): SCAN (S lines: every buffer found, its layout and level), USE <name>
- * (that buffer only), AUTO, PCM (the old capture only).
+ * (that buffer only), PREFER <part of a name> (that one while it moves, else the loudest: the app names the playing
+ * source), AUTO, PCM (the old capture only). The M line ends with cpu=<percent of one core> over the last second.
  * level: the bass envelope (two 2nd-order low passes at 150 Hz, fast attack, slower release) over a slowly falling
  * peak, so it fills 0..1 at any volume. beat: the envelope jumped clearly above its recent average.
  * A capture that cannot open or breaks sends "E <reason>" and is tried again every 2 s. With no client the port is
@@ -42,6 +43,7 @@
 #include <stdint.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
+#include <sys/time.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -297,7 +299,8 @@ int main(void) {
     static double mono[MAXF], tmp[MAXF];
     time_t retry_at = 0, scanned_at = 0, mode_at = 0;
     int blocks = 0, ticks = 0, cur = -1, forced = 0, want_pcm = 0, cand = -1, cand_ticks = 0;
-    char forced_name[256] = "";
+    char forced_name[256] = "", prefer[128] = "";
+    struct rusage ru0; getrusage(RUSAGE_SELF, &ru0); double cpu = 0; struct timespec cpu_t0; clock_gettime(CLOCK_MONOTONIC, &cpu_t0);
     double bass_acc = 0, full_acc = 0; int beat_acc = 0;
     fprintf(stderr, "bass-tap 0.2.0: listening on %s; buffers in %s, else capture %s\n", path, shm_dir, pcm_name);
 
@@ -319,7 +322,8 @@ int main(void) {
                     for (int t = 0; t < 30; t++) { for (int k = 0; k < nbufs; k++) { int f = read_new(&bufs[k], tmp); if (f > 0) { double e = 0; for (int j = 0; j < f; j++) e += tmp[j] * tmp[j]; bufs[k].e = e / f; } } usleep(10000); }
                     scan_lines(clients[i]); }
                 else if (!strncmp(cmd, "USE ", 4)) { snprintf(forced_name, sizeof forced_name, "%s", cmd + 4); forced = 1; want_pcm = 0; cur = -1; send_one(clients[i], "OK\n"); }
-                else if (!strncmp(cmd, "AUTO", 4)) { forced = 0; want_pcm = 0; cur = -1; send_one(clients[i], "OK\n"); }
+                else if (!strncmp(cmd, "PREFER ", 7)) { snprintf(prefer, sizeof prefer, "%s", cmd + 7); forced = 0; want_pcm = 0; send_one(clients[i], "OK\n"); }
+                else if (!strncmp(cmd, "AUTO", 4)) { forced = 0; want_pcm = 0; prefer[0] = 0; cur = -1; send_one(clients[i], "OK\n"); }
                 else if (!strncmp(cmd, "PCM", 3)) { want_pcm = 1; cur = -1; send_one(clients[i], "OK\n"); }
             }
             i++;
@@ -358,8 +362,13 @@ int main(void) {
                 if (!b->media || b->stuck > 25) continue;
                 if (best < 0 || b->e > bufs[best].e) best = k;
             }
-            if (best >= 0 && bufs[best].e < 1e-9 && !forced) best = cur;      /* all quiet: stay */
-            if (forced) { if (best != cur) { cur = best; dsp_init(&d); } }
+            /* the playing source's own buffer, named by the app, while it moves */
+            int pref = -1;
+            if (!forced && prefer[0]) for (int k = 0; k < nbufs; k++) if (strstr(bufs[k].name, prefer) && bufs[k].stuck <= 25) { pref = k; break; }
+            if (pref >= 0) { if (pref != cur) { cur = pref; dsp_init(&d); cand = -1; } best = cur; }
+            if (pref < 0 && best >= 0 && bufs[best].e < 1e-9 && !forced) best = cur;      /* all quiet: stay */
+            if (pref >= 0) { /* chosen above */ }
+            else if (forced) { if (best != cur) { cur = best; dsp_init(&d); } }
             else if (cur < 0 || best < 0) { if (best != cur) { cur = best; dsp_init(&d); } }
             else if (best != cur) {
                 /* another one clearly louder (6 dB) for a second: switch */
@@ -374,9 +383,15 @@ int main(void) {
             }
             if (time(NULL) != mode_at) {
                 mode_at = time(NULL);
-                char l[240];
-                if (cur >= 0) snprintf(l, sizeof l, "M shm %s\n", bufs[cur].name);
-                else snprintf(l, sizeof l, "M none %d\n", nbufs);
+                /* our own CPU over the last second, in % of one core */
+                struct rusage ru; getrusage(RUSAGE_SELF, &ru); struct timespec t1; clock_gettime(CLOCK_MONOTONIC, &t1);
+                double used = (ru.ru_utime.tv_sec - ru0.ru_utime.tv_sec + ru.ru_stime.tv_sec - ru0.ru_stime.tv_sec)
+                    + (ru.ru_utime.tv_usec - ru0.ru_utime.tv_usec + ru.ru_stime.tv_usec - ru0.ru_stime.tv_usec) / 1e6;
+                double wall = (t1.tv_sec - cpu_t0.tv_sec) + (t1.tv_nsec - cpu_t0.tv_nsec) / 1e9;
+                if (wall > 0.2) { cpu = 100 * used / wall; ru0 = ru; cpu_t0 = t1; }
+                char l[300];
+                if (cur >= 0) snprintf(l, sizeof l, "M shm %s cpu=%.1f\n", bufs[cur].name, cpu);
+                else snprintf(l, sizeof l, "M none %d cpu=%.1f\n", nbufs, cpu);
                 send_all(l);
             }
             if (cur >= 0 || nbufs) {

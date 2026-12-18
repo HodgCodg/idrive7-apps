@@ -23,7 +23,7 @@ The head unit needs the MGU Store set up already.
 | `idrive7-renderd` 2.1.19 | `kit/renderd/prebuilt` | the apps' GPU renderer (60 fps) |
 | `mgu-inputgate` 1.2.2 | `kit/renderd/inputgate/tool` | the iDrive controller in the apps |
 | `car-browser-gpu` 1.1.4 | [`native/car-browser/gpu-access`](native/car-browser/gpu-access) | Car Browser: hardware video decoding, its web engine outside the app's disk quota, a network check |
-| `bass-tap` 0.1.0 | [`native/bass-tap`](native/bass-tap/basstap.c) | Bass Ambient: hears the bass of the music |
+| `bass-tap` 0.2.0 | [`native/bass-tap`](native/bass-tap/basstap.c) | Bass Ambient: hears the bass of the music |
 
 **Bass Ambient:** uninstall **Ambient config** first. Both drive the same lights through the same diagnostic link
 and would fight. Bass Ambient has everything Ambient config has.
@@ -36,10 +36,11 @@ The Store installs a small shell. The real code is a payload (`apps/car_browser/
 
 ## Bass Ambient
 
-The app routes the music that is on the speakers also to BMW's song-recognition input (audio manager sink 256,
-`FingerPrintSink`). The `bass-tap` tool reads that input as an unprivileged user, filters out the bass and sends
-a level 50 times a second. The lights follow it 2 to 5 times a second: each light write takes about 200 ms. If the car
-moves the music instead of sharing it, the app puts it back on the speakers at once and says so. Details:
+The `bass-tap` tool (0.2.0) reads the audio router's own buffers in shared memory, read-only, as an unprivileged
+user: whatever is playing, CarPlay, Android Auto, Bluetooth, USB or the radio, with no audio route at all. It
+filters out the bass and sends a level 50 times a second. The lights follow it 2 to 5 times a second: each light
+write takes about 200 ms. Where no buffer can be read it falls back to BMW's song-recognition input (radio only).
+Details:
 [apps/bass_ambient/README.md](apps/bass_ambient/README.md).
 
 First test, parked with music playing: open Bass Ambient, Animations, **Bass**. The line next to the button says

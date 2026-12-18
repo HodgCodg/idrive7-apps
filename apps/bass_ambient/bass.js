@@ -32,6 +32,8 @@ const SPEAKERS = [1, 1024];           // MainSink, MediaSink_Front
 const MEDIA_CLASS = 1;                // sourceClassID of entertainment sources (radio, CarPlay media, BT, USB ...)
 const ROUTE_EVERY_MS = 3000;          // what is playing, asked again this often while running
 const STALE_MS = 400;                 // no level line for this long: the level falls to 0
+// the audio manager's media source -> part of its router buffer's name (/dev/shm/smartx_<port>_ringbuffer, car 2026-12)
+const BUFFER_OF = { CarPlayMedia: 'CarPlayMain_CF_48', AndroidAutoMedia: 'AndroidAutoMedia_CF_48', CarLifeMedia: 'CarLifeMedia_CF_48', SDARS_IP: 'SDARS_IP_CF_48' };
 const SILENT_HOLD_MS = 1500;          // that long below SILENT_DB before it says 'silent'
 const SILENT_DB = -70;                // full band below this: nothing is playing (or the route carries nothing)
 const RETRY_MS = 5000;                // the socket gone: tried again this often
@@ -90,7 +92,7 @@ class Bass extends EventEmitter {
         let buf = '';
         const s = net.connect(this.sock);
         this._s = s;
-        this._tapMode = undefined; this._tapSrc = ''; this._connAt = this.now();
+        this._tapMode = undefined; this._tapSrc = ''; this._connAt = this.now(); this._prefer = undefined;
         s.setEncoding('utf8');
         s.on('data', (d) => {
             buf += d;
@@ -125,7 +127,8 @@ class Bass extends EventEmitter {
             // bass-tap 0.2: how it hears. shm: straight from the router's buffers (any source, no route needed);
             // pcm: the song-recognition sink (the route below); none: no buffer has sound
             const was = this._tapMode;
-            this._tapMode = p[1]; this._tapSrc = p[2] || '';
+            this._tapMode = p[1]; this._tapSrc = p[1] === 'shm' ? p[2] || '' : '';
+            const cpu = /cpu=([\d.]+)/.exec(l); this._tapCpu = cpu ? +cpu[1] : null;
             if (was !== p[1]) this._route().catch((e) => this.log.warn('bass: route: ' + e));   // the first word, or a change
             if (p[1] === 'none' && this._run) this._set('no-music', '');
         } else if (p[0] === 'E') {
@@ -161,7 +164,15 @@ class Bass extends EventEmitter {
         if (this._tapMode === undefined && this._s && this.now() - this._connAt < 2500) return;
         if (this._tapMode === 'shm' || this._tapMode === 'none') {
             this._refused = null;
-            if (this._ours) { this._busy = true; try { await this._unroute(); } finally { this._busy = false; } }
+            this._busy = true;
+            try {
+                if (this._ours) await this._unroute();
+                // the playing source's own router buffer first (the loudest one could be the mix with the nav's voice)
+                const now = await this._playing();
+                const name = now.src != null && this._names ? this._names[now.src] : null;
+                const want = (name && BUFFER_OF[name]) || '';
+                if (want !== this._prefer && this._s) { this._prefer = want; this._s.write(want ? 'PREFER ' + want + '\n' : 'AUTO\n'); this.log.info('bass: tap prefers ' + (want || 'the loudest buffer')); }
+            } finally { this._busy = false; }
             return;
         }
         this._busy = true;
@@ -278,7 +289,7 @@ class Bass extends EventEmitter {
     }
 
     /** where the tap hears the music: { mode: shm | pcm | none | undefined, src: the router's buffer } */
-    tap() { return { mode: this._tapMode, src: this._tapSrc }; }
+    tap() { return { mode: this._tapMode, src: this._tapSrc, cpu: this._tapCpu, prefer: this._prefer || '' }; }
 
     /** remote.js /ba/tap: one command to bass-tap (SCAN, USE <buffer>, AUTO, PCM) on a connection of its own; its lines */
     tapCommand(cmd, ms) {

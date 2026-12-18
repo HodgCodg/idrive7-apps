@@ -7,13 +7,26 @@ same lights through the same one-at-a-time diagnostic gateway and would fight.
 
 How it hears the music:
 
-1. **The route** (`bass.js`). While Bass runs, the media source on the speakers is *also* connected to the audio
-   manager's sink 256 `FingerPrintSink` (BMW's song recognition). If the car *moves* the music there instead of
-   sharing it, the route is undone at once, the speakers get it back, and the app shows "The car will not share the
-   music". Only the app's own connection is ever disconnected.
-2. **The tap** (Store tool `bass-tap`, `native/bass-tap`). Reads `smartx:FingerPrintSink_CF_48_STEREO` as user
-   nobody in group `mgu_alsa` (never as root), low-passes at 150 Hz, and sends a level and kicks every 20 ms on
-   `/run/bass-tap/level.sock`. It holds the port only while the app is connected.
+1. **The router's buffers** (Store tool `bass-tap` 0.2.0, `native/bass-tap`; first choice). The car's audio router
+   is Intel's SmartXbar ([SmartXbar](https://github.com/intel/SmartXbar),
+   [AVB-AudioModules](https://github.com/intel/AVB-AudioModules), open source). It keeps each port's audio in a
+   shared-memory ring buffer, `/dev/shm/<port>_ringbuffer`: an `IasAudioRingBufferReal` header (period size,
+   periods, channels, read and write offsets, sample format) and the samples, one channel after another.
+   bass-tap maps them `PROT_READ` as user nobody in groups `mgu_alsa` and `mgu_avbs`, finds the header by its
+   values, follows the write offset and copies the newest samples. It never touches a read offset, lock or flag,
+   so the speakers and the router cannot notice. The app names the playing source's buffer
+   (`CarPlayMedia` → `smartx_CarPlayMain_CF_48_*`, see `BUFFER_OF` in `bass.js`) with `PREFER`; otherwise
+   the loudest moving playback buffer is used (microphones and captures are left out). No audio route is made.
+2. **The route** (`bass.js`, fallback when bass-tap finds no readable buffer, or with bass-tap 0.1). The media
+   source on the speakers is *also* connected to the audio manager's sink 256 `FingerPrintSink` (BMW's song
+   recognition), which the tap reads as `smartx:FingerPrintSink_CF_48_STEREO`. On the car this works for the
+   radio only: CarPlay is accepted but never connected, and the app says "CarPlay is not shared". If the car
+   *moves* the music there instead of sharing it, the route is undone at once. Only the app's own connection is
+   ever disconnected.
+
+The tap sends `L <level> <kick> <bass dB> <full dB>` every 20 ms and `M shm <buffer> cpu=<%>` (or `M pcm`,
+`M none`) every second on `/run/bass-tap/level.sock`, and takes `SCAN`, `USE <buffer>`, `PREFER <name part>`,
+`AUTO`, `PCM`. From the server: `ba.py tap SCAN` lists every buffer it can read, its layout and loudness.
 
 Limits: one light write takes ~200 ms and the whole cabin is 2 writes, so the lights follow the bass about 2-5 times
 a second, not every drum hit. Speed sets how dark it goes between hits (Slow 35 %, Normal 15 %, Fast 4 %). On a kick
@@ -44,4 +57,4 @@ or fails at start, or dies in its first 60 s, is marked bad and the next start r
 an uncaught exception from a payload never ends the process. A newer Store version drops pushed payloads. Changes
 to the shell or the kit still need a Store update.
 
-Tests: `node kit/tools/test_bass_ambient.js`. Tap on a PC: `BASS_TAP_SOCK=/tmp/b.sock BASS_TAP_PCM=default ./bass-tap`.
+Tests: `node kit/tools/test_bass_ambient.js`. Tap on a PC: `BASS_TAP_SOCK=/tmp/b.sock BASS_TAP_SHM_DIR=<a folder of ring buffers> ./bass-tap` (or `BASS_TAP_PCM=default` with an empty folder).
