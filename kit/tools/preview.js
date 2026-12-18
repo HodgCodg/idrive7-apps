@@ -34,7 +34,7 @@ const sets = {};
 const clicks = [];
 for (let i = 0; i < args.length; i++) {
     if (args[i] === '--gpu') process.env.MGU_RENDERD_FILE = path.resolve(args[++i]);
-    else if (args[i] === '--set') { const [k, v] = args[++i].split('='); sets[k] = isNaN(Number(v)) ? (v === 'true' ? true : v === 'false' ? false : v) : Number(v); }
+    else if (args[i] === '--set') { const a = args[++i], k = a.slice(0, a.indexOf('=')), v = a.slice(a.indexOf('=') + 1); sets[k] = /^[{[]/.test(v) ? JSON.parse(v) : isNaN(Number(v)) ? (v === 'true' ? true : v === 'false' ? false : v) : Number(v); }
     else clicks.push(args[i]);
 }
 fs.mkdirSync(out, { recursive: true });

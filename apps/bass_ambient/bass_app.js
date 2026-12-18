@@ -45,13 +45,15 @@ const { Remote, tapLog } = require('./remote');
 
 const W = 1600, H = 520;
 const TABS = ['Colour', 'Animations', 'Driving modes', 'Favourites'];
+const MUSIC_TAB = 'Music';          // first, before TABS: the Bass light show (music = true; page keeps the other tabs' numbers)
 const MODE_NAMES = { sport: 'Sport', comfort: 'Comfort', eco: 'Eco Pro', adaptive: 'Adaptive', hybrid: 'Hybrid', electric: 'Electric' };
 const QUICK = [['Red', [255, 0, 0]], ['Orange', [255, 100, 0]], ['Amber', [255, 170, 0]], ['Yellow', [255, 235, 0]], ['Green', [0, 255, 60]],
     ['Cyan', [0, 230, 255]], ['Blue', [0, 70, 255]], ['Violet', [120, 60, 255]], ['Pink', [255, 40, 170]], ['White', [255, 255, 255]]];
 const RING = { cx: 290, cy: 288, R: 186, r: 136 }, DIAL = { cx: 655, cy: 400, R: 54, r: 43 };
 
 const ON_BY_DEFAULT = ['follow', 'flashAlerts'];
-const MOVE_DRAW_MS = 250;            // a moving scene's picture: at most 4 a second
+const MOVE_DRAW_MS = 250;
+const METER_MS = 125;                // the Music tab's bass meter            // a moving scene's picture: at most 4 a second
 const FIND_LATER_MS = 5000;          // lights known from an earlier start: read again once the first colour is out
 const FAULT_RECHECK_MS = 30000;      // a light faulty at the search: read again this long after our colour is on
 const IDLE_MS = 15 * 60000;          // without the car's own state: not driven nor the app used this long = parked and left
@@ -328,13 +330,13 @@ mgu.run({
         // and Sequencer with it; Stealth only with its own setting as well
         const tabs = () => TABS.concat(settings.get('strobe') === true ? ['Strobe', 'Sequencer'].concat(settings.get('stealth') === true ? ['Stealth'] : []) : []);
         // editing: null (the driver's own look) or a driving mode whose look the Colour and Animations tabs change
-        let page = 0, part = 'all', dirty = true, editing = null;
+        let page = 0, part = 'all', dirty = true, editing = null, music = true;
         const T0 = Date.now();
 
         const look = () => (editing ? control.modeLook(editing) || control.look() : control.look());
         const setLook = (patch) => (editing ? control.setModeLook(editing, Object.assign(look(), patch)) : control.setLook(patch));
         const isOn = () => (editing ? !!control.modeLook(editing) : control.on());
-        const done = () => { editing = null; page = 2; return redraw(); };
+        const done = () => { editing = null; page = 2; music = false; return redraw(); };
         // what the picture shows: a driving mode being changed as it will look, else the lights as the car shows them
         const pictureOf = (l, lk) => (editing ? (x) => S.lightAt(lk, x, Date.now() - T0) : l);
         const partColour = (l) => (part === 'lower' ? l.lower : l.upper);
@@ -510,6 +512,80 @@ mgu.run({
             if (!others.comfort && lights.state === 'ours' && S.moves(lights.scene)) cv.text(lights.rate.toFixed(0) + ' writes a second, ' + lights.fps.toFixed(1) + ' frames a second', x, 390, 18, t.dim);
         }
 
+        /*
+         * Music: the Bass light show. On / off (off: the animation from before), what it hears now as a meter with the
+         * kicks, the style (how dark between hits: the look's speed) and its two colours: the glow (the upper lights)
+         * and the kick (the lower lights, and the upper ones flash it on a kick).
+         */
+        const MUSIC_STATES = {
+            off: ['Off', 'Turn on: the lights pulse with the music.'],
+            'no-tool': ['Needs the Bass tap tool', 'Install "Bass tap" from the MGU Store.'],
+            routing: ['Connecting to the music...', ''],
+            refused: ['The car will not share the music', 'Try another audio source.'],
+            'no-music': ['Waiting for music', 'Play radio, CarPlay, Bluetooth or USB.'],
+            silent: ['Listening', 'Nothing heard: paused or very quiet.'],
+            live: ['Listening', ''],
+            error: ['Problem', ''],
+        };
+        function drawMusic(cv, t) {
+            const l = control.look(), on = control.on() && l.kind === 'bass';
+            G.panel(cv, t, 24, 44, 760, 468, 'Bass light show');
+            G.button(cv, t, 44, 92, 340, 64, on ? 'Turn off' : 'Turn on', () => {
+                if (on) {
+                    const prev = settings.get('bassPrev');
+                    if (prev && prev !== 'bass' && S.KINDS.indexOf(prev) >= 0) control.setLook({ kind: prev }); else control.carColour();
+                } else {
+                    if (control.on() && l.kind !== 'bass') settings.set('bassPrev', l.kind);
+                    control.setLook({ kind: 'bass' });
+                }
+                return redraw();
+            }, { primary: on, key: 'music-on' });
+            // one headline and one line under it: off, the car's lights not ours yet, else what the tap hears
+            const st = on && bass ? bass.state : 'off';
+            let m = MUSIC_STATES[st] || [st, ''], warn = st === 'error' || st === 'refused' || st === 'no-tool';
+            if (st === 'error') m = [m[0], bass.why.slice(0, 44)];
+            if (on && lights.state !== 'ours') {
+                m = others.comfort ? ['Another ambient app is on', 'See the Colour tab'] : lights.state === 'none' ? ['The car\'s lights did not answer', 'See the Colour tab'] : ['Waiting for the car\'s lights...', ''];
+                warn = lights.state === 'none' || others.comfort;
+            } else if (on && st === 'off') m = ['Starting...', ''];
+            cv.text(m[0], 404, 118, 26, st === 'live' && !warn ? t.accent : warn ? t.warn : t.text, { font: 'bold' });
+            if (m[1]) cv.text(m[1], 404, 146, 18, t.dim);
+            // the meter: the bass now, in the glow colour; the kick dot in the kick colour
+            const lv = on && bass ? bass.level() : 0, kick = on && bass ? bass.beat() : 0;
+            const mx = 44, my = 196, mw = 600, mh = 56;
+            cv.text('Bass', mx, my - 10, 18, t.dim);
+            cv.roundRect(mx, my, mw, mh, 12, withAlpha(t.text, 0.08));
+            if (lv > 0.005) cv.roundRect(mx, my, Math.max(24, Math.round(mw * lv)), mh, 12, withAlpha(l.upper.rgb, 0.35 + 0.65 * lv));
+            cv.text(on && st === 'live' ? Math.round(lv * 100) + '%' : '', mx + mw - 70, my + 37, 22, t.text, { font: 'bold' });
+            const kc = l.lower.rgb;
+            cv.arc(mx + mw + 50, my + mh / 2, 0, 26, 0, 360, kick ? kc : withAlpha(t.text, 0.1));
+            cv.text('Kick', mx + mw + 30, my + mh + 26, 16, t.dim);
+            // style: how far the lights dim between hits
+            cv.text('Style', 44, 316, 20, t.dim);
+            G.segment(cv, t, 120, 284, 520, 52, [[1, 'Gentle'], [2, 'Normal'], [3, 'Punchy']]
+                .map(([v, n]) => ({ label: n, run: () => { control.setLook(on ? { speed: v } : { kind: 'bass', speed: v }); return redraw(); }, on: (l.speed || 2) === v, key: 'mu-sp-' + v })));
+            cv.text({ 1: 'Always lit, brighter on the bass', 2: 'Dims between hits', 3: 'Nearly dark between hits, full on a kick' }[l.speed || 2], 120, 366, 18, t.dim);
+            cv.text('The lights follow the bass about 4 times a second (the car takes ~200 ms a write).', 44, 470, 16, t.dim);
+            cv.text('Not while the car\'s own ambient colour is on, the Strobe runs, or the car is locked.', 44, 492, 16, t.dim);
+
+            G.panel(cv, t, 800, 44, 776, 468, 'Colours');
+            [['upper', 'Glow', 'Dash and door lines, brighter with the bass'], ['lower', 'Kick', 'Footwells and pockets; the lines flash it on a kick']].forEach(([k, n, d], r) => {
+                const y = 96 + r * 170, cur = l[k];
+                cv.text(n + ': ' + nearest(cur.rgb), 820, y + 20, 22, t.text, { font: 'bold' });
+                cv.text(d, 820, y + 44, 16, t.dim);
+                QUICK.forEach(([name, rgb], i) => {
+                    const bx = 820 + (i % 5) * 148, by = y + 58 + Math.floor(i / 5) * 52;
+                    const sel = cur.rgb.join() === rgb.join();
+                    G.button(cv, t, bx, by, 138, 44, name, () => {
+                        const patch = {}; patch[k] = { rgb: rgb.slice(), bright: cur.bright || 80 };
+                        if (!on) patch.kind = 'bass';
+                        control.setLook(patch); return redraw();
+                    }, { primary: sel, key: 'mu-' + k + '-' + i });
+                });
+            });
+            status(cv, t, 820, 476);
+        }
+
         function drawModes(cv, t) {
             G.panel(cv, t, 24, 44, 1552, 468, 'By driving mode');
             const mine = control.look(), cur = ambient.mode();
@@ -521,7 +597,7 @@ mgu.run({
                 if (ml) { cv.roundRect(250, y + 6, 38, 38, 9, ml.upper.rgb); cv.text(nearest(ml.upper.rgb) + (ml.kind !== 'solid' ? ', ' + S.NAMES[ml.kind] : ''), 304, y + 33, 22, t.text); }
                 else cv.text(orig ? 'BMW\'s original colour' : 'The Colour tab\'s colour', 250, y + 33, 22, t.dim);
                 // any colour: the Colour and Animations tabs change this mode's look
-                G.button(cv, t, 760, y + 1, 250, 48, 'Choose colour', () => { editing = m; page = 0; return redraw(); }, { primary: !!ml, key: m + '-any' });
+                G.button(cv, t, 760, y + 1, 250, 48, 'Choose colour', () => { editing = m; page = 0; music = false; return redraw(); }, { primary: !!ml, key: m + '-any' });
                 // the animation, one tap each: Solid, Breathing, Rainbow, Smooth fade, Colour wave
                 const kind = ml ? ml.kind : 'solid', next = S.KINDS[(S.KINDS.indexOf(kind) + 1) % S.KINDS.length];
                 G.button(cv, t, 1026, y + 1, 250, 48, S.NAMES[kind], () => { control.setModeLook(m, Object.assign(ml || mine, { kind: next })); return redraw(); },
@@ -731,8 +807,9 @@ mgu.run({
         async function render() {
             const t = ctx.theme(), cv = ctx.canvas(W, H).clear(t.bg);
             if (page >= tabs().length) page = 0;
-            [drawColour, drawAnimations, drawModes, drawFavs, drawStrobe, drawSeq, drawStealthTab][page](cv, t);
-            G.frame(cv, t, tabs(), page, []);
+            if (music) drawMusic(cv, t);
+            else [drawColour, drawAnimations, drawModes, drawFavs, drawStrobe, drawSeq, drawStealthTab][page](cv, t);
+            G.frame(cv, t, [MUSIC_TAB].concat(tabs()), music ? 0 : page + 1, []);
             dirty = false;
             await ui.image('MAIN_GFX', cv);
         }
@@ -746,7 +823,7 @@ mgu.run({
         const animating = () => !!((lights.scene && S.moves(lights.scene)) || (lights._overs && lights._overs.size));
         const pauseCheck = () => {
             // (and the Sequencer and Stealth tabs: the same body controller and headlights)
-            const want = page >= 4 && tabs().length > 4 && Date.now() - strobeSeen < SEEN_MS;
+            const want = !music && page >= 4 && tabs().length > 4 && Date.now() - strobeSeen < SEEN_MS;
             if (want && !paused) {
                 paused = { moving: animating() };
                 log.info('ambient: ' + (paused.moving ? 'animation' : 'light updates') + ' paused for the Strobe tab');
@@ -763,7 +840,15 @@ mgu.run({
         // moving lights redraw MOVE_DRAW_MS apart (the lights' writes share the app's one thread), the rest when something
         // changes
         let movedAt = 0;
+        let meterAt = 0;
         const tick = () => {
+            // the Music tab's meter follows the bass ~8 times a second while it hears something
+            if (music) {
+                const live = bass && (bass.state === 'live' || bass.state === 'silent');
+                const due = live && Date.now() - meterAt >= METER_MS;
+                if (due) meterAt = Date.now();
+                return dirty || due ? render() : null;
+            }
             if (page >= 4) { strobeSeen = Date.now(); pauseCheck(); }
             const moving = (lights.scene && S.moves(lights.scene)) || (page === 1 && control.on() && S.moves(look()));
             const due = moving && page <= 1 && Date.now() - movedAt >= MOVE_DRAW_MS;
@@ -799,6 +884,7 @@ mgu.run({
             ctx.onTouch((phase, x, y) => {
                 if (phase === 1) {
                     drag = null;
+                    if (music) return false;
                     // the car's picture, where it shows (not over the body module's colour buttons)
                     if (carAt(x, y) && (page === 1 || lights.state !== 'none' || editing)) {
                         drag = { what: 'car', at: 0, x, y, x0: x, y0: y, r0: carView.roll, p0: carView.pitch, timer: null };
@@ -820,13 +906,18 @@ mgu.run({
             });
         } else if (ctx.onTap) {
             ctx.onTap((x, y) => {
-                if (page !== 0) return null;
+                if (music || page !== 0) return null;
                 if (ringAt(x, y)) return setRgb(S.hsv(hueAt(x, y), 1, 1));
                 if (dialAt(x, y)) return setBright(brightAt(x, y));
                 return null;
             });
         }
-        ctx.onTab((i) => { page = i; if (i >= 2) editing = null; if (i >= 4) strobeSeen = Date.now(); pauseCheck(); return redraw(); });
+        ctx.onTab((i) => {
+            music = i === 0;
+            if (music) { editing = null; pauseCheck(); return redraw(); }
+            page = i - 1; if (page >= 2) editing = null; if (page >= 4) strobeSeen = Date.now(); pauseCheck(); return redraw();
+        });
+        if (bass) bass.on('change', () => { dirty = true; });
         lights.on('change', () => { dirty = true; });
         ambient.on('change', () => { dirty = true; });
         others.on('change', () => { dirty = true; });
