@@ -19,6 +19,29 @@ Limits: one light write takes ~200 ms and the whole cabin is 2 writes, so the li
 a second, not every drum hit. Speed sets how dark it goes between hits (Slow 35 %, Normal 15 %, Fast 4 %). On a kick
 the upper lights flash the lower colour.
 
-**Status: not yet tried on a car.** The route to sink 256 and the capture are the unproven parts.
+**Status: not yet tried on a car.** The route to sink 256 and the capture are the unproven parts; `ba.py test` is how they get checked.
+
+## From the owner's server (0.1.1)
+
+The app answers on the car's `127.0.0.1:8779`, which Tailscale (userspace mode) reaches from the tailnet, as for Car
+Browser. `deploy/bass-ambient/ba.py` drives it:
+
+| command | what it does |
+|---|---|
+| `ba.py status` | the lights (found, faults, writes a second, the colour each was sent), the scene, the Bass tap's state and level, the payload, the last log lines |
+| `ba.py look <kind> [speed]` | put an animation on: solid, breathing, rainbow, fade, wave, bass; speed 1-3 |
+| `ba.py off` | the car's own colour back |
+| `ba.py test [ms]` | every animation at every speed in turn (default 8 s each), then the look from before; prints writes, frame rate, errors and the bass levels per step |
+| `ba.py push` | code update without a Store reinstall (below) |
+| `ba.py rollback` | the code before it, from the next start |
+
+**Code updates over the air.** The Store package is a small shell (`main.js`, `ota.js`, `ota_key.js`) and the app
+itself (`bass_app.js` and every other `.js`) is a payload. `ba.py push` signs the pushed branch's payload with the
+owner's key (the same one Car Browser uses; never in git), sends only the changed files, and the car checks the
+signature and every file's sha256. A new payload runs **from the app's next start** (the light app is not swapped
+while it runs). Safety, because MainApp wipes an app that exits unexpectedly: a payload that throws while loading
+or fails at start, or dies in its first 60 s, is marked bad and the next start runs the one before (or the Store's);
+an uncaught exception from a payload never ends the process. A newer Store version drops pushed payloads. Changes
+to the shell or the kit still need a Store update.
 
 Tests: `node kit/tools/test_bass_ambient.js`. Tap on a PC: `BASS_TAP_SOCK=/tmp/b.sock BASS_TAP_PCM=default ./bass-tap`.

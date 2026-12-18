@@ -73,7 +73,7 @@ l7.beam(false, 0);
 ok(pulls(l7, 1100, 5).join() === 'false,false,false,false,true', 'set to 5: three or four do nothing, the fifth makes the set');
 l7.pulls = 4; l7.beam(false, 10000);
 ok(pulls(l7, 11100, 4)[3] === true, 'changed to 4 while running: the fourth');
-const fs = require('fs'), main = fs.readFileSync(path.join(__dirname, '..', '..', 'apps', 'bass_ambient', 'main.js'), 'utf8');
+const fs = require('fs'), main = fs.readFileSync(path.join(__dirname, '..', '..', 'apps', 'bass_ambient', 'bass_app.js'), 'utf8');
 ok(/new Lever\(\{ pulls: settings\.get\('strobeLeverPulls'\), hold: settings\.get\('strobeLeverHold'\) \}\)/.test(main) && /key === 'strobeLeverPulls'\) lever\.pulls = pullsOf/.test(main), 'main.js: the setting at the start and on each change');
 ok(/'Lever start: flash the high beam ' \+ pulls \+ ' times quickly while parked to start it\. Hold the stalk on ' \+ holdS \+ ' to stop it\.'/.test(main), 'the Strobe page says how Lever start works');
 ok(/settings\.set\('strobeLeverHold'/.test(main) && /lever\.hold = holdOf\(settings\.get\('strobeLeverHold'\)\)/.test(main), 'the Strobe page sets the hold, and the lever follows it');

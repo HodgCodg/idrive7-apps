@@ -1069,4 +1069,4 @@ async function runInner(impl) {
     return ctx;
 }
 
-module.exports = { run, log, Settings, SPEC };
+module.exports = { run, log, Settings, SPEC, DATA_DIR };

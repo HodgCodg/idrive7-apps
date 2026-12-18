@@ -600,7 +600,7 @@ const writes = (diag, a) => diag.sent.filter((x) => x.indexOf(hex([a]) + ' 31 01
     }
     // the Strobe tab's police line and its three double flashes (main.js policeLook, at ~200 ms a request)
     {
-        const src = require('fs').readFileSync(require('path').join(__dirname, '../../apps/bass_ambient/main.js'), 'utf8');
+        const src = require('fs').readFileSync(require('path').join(__dirname, '../../apps/bass_ambient/bass_app.js'), 'utf8');
         const policeLook = new Function(src.slice(src.indexOf('const REQ_MS'), src.indexOf('/* The strobe\'s options')) + '; return policeLook;')();
         ok(policeLook(2, 60, 'lbr') === 'On 60 · dark 140 · on 60 ms a side, then 340 ms dark', 'Sharp: ' + policeLook(2, 60, 'lbr'));
         ok(policeLook(2, 100, 'lbr') === 'On 100 · dark 100 · on 100 ms a side, then 300 ms dark', 'Even: ' + policeLook(2, 100, 'lbr'));
