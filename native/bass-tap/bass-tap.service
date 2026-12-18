@@ -1,0 +1,19 @@
+# Bass Ambient's audio tap (native/bass-tap): starts as root only to make /run/bass-tap/level.sock, then runs as
+# nobody in group mgu_alsa. It opens the song-recognition capture port only while an app is connected.
+[Unit]
+Description=Bass level of the music for Bass Ambient
+After=alsaroutingadapters.service
+
+[Service]
+Type=simple
+User=root
+ExecStart=/var/opt/bass-tap/current/bass-tap
+Restart=always
+RestartSec=5
+LimitCORE=1
+# the SmartXbar plugin's threads run SCHED_FIFO 20 (/etc/smartx_config.txt); the limit outlives the drop to nobody
+LimitRTPRIO=20
+Nice=5
+
+[Install]
+WantedBy=oapcontroller.service

@@ -1,0 +1,117 @@
+'use strict';
+// Bass Ambient (apps/bass_ambient): the Bass scene follows the level, flashes the lower colour on a kick; bass.js routes
+// the playing media source to the song-recognition sink, reads the tap's socket, undoes a route that took the music
+// off the speakers, and disconnects only its own connection. Node 8 syntax.
+//   node kit/tools/test_bass_ambient.js
+const path = require('path'), net = require('net'), fs = require('fs'), os = require('os');
+const A = path.join(__dirname, '..', '..', 'apps', 'bass_ambient');
+const S = require(path.join(A, 'scenes'));
+const { Bass } = require(path.join(A, 'bass'));
+let fails = 0, checks = 0;
+const ok = (c, msg) => { checks++; if (!c) { fails++; console.log('FAIL ' + msg); } };
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const log = { info() {}, warn() {} };
+
+// the scene
+const scene = { kind: 'bass', speed: 2, upper: { rgb: [0, 0, 255], bright: 100 }, lower: { rgb: [255, 0, 0], bright: 80 } };
+const up = { part: 'upper', name: 'Dash line centre', y: 0.15 }, low = { part: 'lower', name: 'Footwell driver front', y: 0.2 };
+let b = { level: 0, beat: 0 };
+S.setBass(() => b);
+ok(S.KINDS.indexOf('bass') >= 0 && S.moves(scene) && S.NAMES.bass === 'Bass', 'bass is a moving kind with a name');
+ok(S.lightAt(scene, up, 0).bright === 15, 'silence: the floor (15% at Normal)');
+b = { level: 1, beat: 0 };
+ok(S.lightAt(scene, up, 0).bright === 100 && S.lightAt(scene, low, 0).bright === 80, 'full bass: each light its own brightness');
+b = { level: 0.5, beat: 1 };
+ok(String(S.lightAt(scene, up, 0).rgb) === '255,0,0' && String(S.lightAt(scene, low, 0).rgb) === '255,0,0', 'a kick: the upper lights take the lower colour');
+b = { level: 0.5, beat: 0 };
+ok(String(S.lightAt(scene, up, 0).rgb) === '0,0,255', 'no kick: the upper colour');
+ok(S.lightAt(Object.assign({}, scene, { speed: 3 }), up, 0).bright < S.lightAt(Object.assign({}, scene, { speed: 1 }), up, 0).bright, 'Fast goes darker between hits than Slow');
+S.setBass(null);
+ok(S.lightAt(scene, up, 0).bright === 15, 'no level source: the floor');
+
+// a fake audio manager
+function manager(o) {
+    const st = { conns: [{ mainConnectionID: 7, sourceID: 266, sinkID: 1024, connectionState: 'CS_CONNECTED' }], next: 100, calls: [] };
+    const sources = [{ sourceID: 266, sourceClassID: 1 }, { sourceID: 275, sourceClassID: 2 }, { sourceID: 1, sourceClassID: 1 }];
+    const signals = {
+        proxy: async () => ({}),
+        call: async (p, m, a) => {
+            st.calls.push([m, a]);
+            if (m === 'getListMainConnections') return { listConnections: st.conns.slice() };
+            if (m === 'getListMainSources') return { listMainSources: sources };
+            if (m === 'connect') {
+                const id = st.next++;
+                if (o.moves && a.sinkID === 256) st.conns = st.conns.filter((c) => c.sourceID !== a.sourceID);
+                st.conns.push({ mainConnectionID: id, sourceID: a.sourceID, sinkID: a.sinkID, connectionState: 'CS_CONNECTED' });
+                return { mainConnectionID: id, amError: 'E_OK' };
+            }
+            if (m === 'disconnect') { st.conns = st.conns.filter((c) => c.mainConnectionID !== a.mainConnectionID); return { amError: 'E_OK' }; }
+            throw new Error('unknown ' + m);
+        },
+    };
+    return { st, signals };
+}
+
+(async () => {
+    const sock = path.join(os.tmpdir(), 'bass-test-' + process.pid + '.sock');
+    try { fs.unlinkSync(sock); } catch (e) { /* none */ }
+    let client = null;
+    const srv = net.createServer((c) => { client = c; }).listen(sock);
+    await wait(50);
+
+    // shares: CarPlay media (266) on the front sink gets a second route to 256
+    const m = manager({});
+    const bass = new Bass({ signals: m.signals, log, sock });
+    bass.start();
+    await wait(900);
+    ok(m.st.conns.some((c) => c.sourceID === 266 && c.sinkID === 256), 'the playing media source routed to the tap sink');
+    ok(m.st.conns.some((c) => c.mainConnectionID === 7), 'the speakers\' route untouched');
+    ok(!!client, 'connected to the tap socket');
+    client.write('L 0.800 1 -12.0 -6.0\n');
+    await wait(30);
+    ok(bass.state === 'live' && Math.abs(bass.level() - 0.8) < 1e-9 && bass.beat() === 1, 'a level line: live, level and kick');
+    await wait(450);
+    ok(bass.level() === 0 && bass.beat() === 0, 'nothing for 400 ms: the level falls to 0');
+    client.write('L 0.000 0 -90.0 -95.0\n');
+    await wait(30);
+    ok(bass.state === 'silent', 'full band below -70 dB: silent');
+    client.write('E open smartx:FingerPrintSink: Device busy\n');
+    await wait(30);
+    ok(bass.state === 'error' && /busy/.test(bass.why), 'an E line: error with the reason');
+    await bass.stop();
+    ok(!m.st.conns.some((c) => c.sinkID === 256) && m.st.conns.some((c) => c.mainConnectionID === 7), 'stop: only our route taken away');
+    ok(bass.state === 'off', 'stopped');
+
+    // refuses: a car that MOVES the source to the tap gets the speakers back at once, and is not tried again
+    const m2 = manager({ moves: true });
+    const b2 = new Bass({ signals: m2.signals, log, sock });
+    b2.start();
+    await wait(1200);
+    ok(b2.state === 'refused', 'moved instead of shared: refused');
+    ok(m2.st.conns.some((c) => c.sourceID === 266 && c.sinkID === 1024), 'the music is back on the speakers');
+    ok(!m2.st.conns.some((c) => c.sinkID === 256), 'no route to the tap left');
+    const n = m2.st.calls.filter((c) => c[0] === 'connect' && c[1].sinkID === 256).length;
+    await b2._route();
+    ok(m2.st.calls.filter((c) => c[0] === 'connect' && c[1].sinkID === 256).length === n, 'the same source not routed again');
+    await b2.stop();
+
+    // nothing playing from a media source (only navigation 275 on the speakers)
+    const m3 = manager({});
+    m3.st.conns = [{ mainConnectionID: 9, sourceID: 275, sinkID: 1, connectionState: 'CS_CONNECTED' }];
+    const b3 = new Bass({ signals: m3.signals, log, sock });
+    b3.start();
+    await wait(300);
+    ok(b3.state === 'no-music' && b3.why === '275>1' && !m3.st.calls.some((c) => c[0] === 'connect'), 'no media source: nothing routed');
+    await b3.stop();
+
+    // no tool: the socket missing
+    const b4 = new Bass({ signals: manager({}).signals, log, sock: sock + '.none' });
+    b4.start();
+    await wait(900);
+    ok(b4.state === 'no-tool', 'no socket: asks for the tool');
+    await b4.stop();
+
+    srv.close(); try { fs.unlinkSync(sock); } catch (e) { /* gone */ }
+    console.log((fails ? 'FAILED ' + fails : 'ok') + ' (' + checks + ' checks)');
+    process.exit(fails ? 1 : 0);
+})().catch((e) => { console.log('FAIL ' + (e && e.stack || e)); process.exit(1); });

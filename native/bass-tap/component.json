@@ -1,0 +1,15 @@
+{
+  "id": "bass-tap",
+  "kind": "tool",
+  "version": "0.1.0",
+  "title": "Bass tap for Bass Ambient",
+  "description": "Hears the bass of the music for Bass Ambient: reads the song-recognition audio port (only while Bass Ambient's Bass animation runs) and sends levels, nothing else. Runs as an unprivileged user.",
+  "optional": true,
+  "uninstallable": true,
+  "mguHmi": ["ID7"],
+  "requires": { "mgu-deploy": "0.6.1" },
+  "files": [ { "path": "bass-tap", "mode": "0755" } ],
+  "units": [ { "name": "bass-tap.service" } ],
+  "enable": [ { "unit": "bass-tap.service", "target": "oapcontroller.service" } ],
+  "restart": [ "bass-tap.service" ]
+}
