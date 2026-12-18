@@ -2,7 +2,7 @@
   "id": "bass_ambient",
   "title": "Bass Ambient",
   "description": "Ambient config with one more animation: the cabin light pulses with the bass of whatever is playing",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "vendor": "custom",
   "loggingId": "OAB3",
   "iconGlyph": "ambient",
@@ -13,7 +13,7 @@
   "requires": {
     "idrive7-renderd": "2.1.18",
     "mgu-inputgate": "1.1.0",
-    "bass-tap": "0.2.0"
+    "bass-tap": "0.2.1"
   },
   "autostart": true,
   "signals": {

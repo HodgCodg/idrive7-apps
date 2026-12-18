@@ -1,7 +1,7 @@
 {
   "id": "bass-tap",
   "kind": "tool",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "title": "Bass tap for Bass Ambient",
   "description": "Hears the bass of the music for Bass Ambient: looks at the audio router's buffers read-only (any source, CarPlay included; the song-recognition port as a fallback), only while Bass Ambient's Bass animation runs, and sends levels, nothing else. Runs as an unprivileged user.",
   "optional": true,

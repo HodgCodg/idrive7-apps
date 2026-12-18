@@ -17,7 +17,10 @@
  * Every 20 ms each client gets
  *     L <level 0..1> <beat 0|1> <bass dBFS> <full dBFS>\n
  * and every second  M shm <buffer name> | M pcm <port> | M none.
- * A client may send commands (one a line): SCAN (S lines: every buffer found, its layout and level), USE <name>
+ * A client may send commands (one a line): SCAN (S lines: who it runs as, every buffer and its layout and level;
+ * F lines: every *_ringbuffer file and why it is or is not used), DUMP <buffer> <offset> <length> (D lines: its bytes in
+ * hex, read only), LAYOUT <buffer> <header off> <data off> <period> <periods> <channels> <format> (for a header the
+ * search misses: the app sends it, so a new firmware needs no new tool), USE <name>
  * (that buffer only), PREFER <part of a name> (that one while it moves, else the loudest: the app names the playing
  * source), AUTO, PCM (the old capture only). The M line ends with cpu=<percent of one core> over the last second.
  * level: the bass envelope (two 2nd-order low passes at 150 Hz, fast attack, slower release) over a slowly falling
@@ -153,6 +156,12 @@ typedef struct {
 } rbuf;
 static rbuf bufs[MAXB];
 static int nbufs;
+/* why each *_ringbuffer file was or was not used (SCAN shows it) */
+#define MAXR 128
+static char why_name[MAXR][120]; static char why_txt[MAXR][120]; static int nwhy;
+/* a layout given by a client (LAYOUT): for a firmware whose header the search does not find */
+typedef struct { char name[120]; size_t hdr, data; uint32_t P, N, C, fmt; } layout;
+static layout lays[16]; static int nlays;
 static const char *shm_dir = SHM_DIR_DEFAULT;
 
 static inline uint32_t u32at(const uint8_t *m, size_t o) { uint32_t v; memcpy(&v, m + o, 4); return v; }
@@ -187,27 +196,39 @@ static void unmap_all(void) { for (int i = 0; i < nbufs; i++) munmap((void *)buf
 
 /* every readable *_ringbuffer of a 48 kHz port with a header we understand */
 static void scan_bufs(void) {
-    unmap_all();
+    unmap_all(); nwhy = 0;
     DIR *dir = opendir(shm_dir);
     if (!dir) return;
     struct dirent *de;
     while ((de = readdir(dir)) && nbufs < MAXB) {
         const char *n = de->d_name; size_t L = strlen(n);
-        if (L < 12 || strcmp(n + L - 11, "_ringbuffer") || !strstr(n, "_48_")) continue;
+        if (L < 12 || strcmp(n + L - 11, "_ringbuffer")) continue;
+        int wi = nwhy < MAXR ? nwhy++ : -1;
+        if (wi >= 0) { snprintf(why_name[wi], sizeof why_name[wi], "%.*s", (int)(L - 11), n); why_txt[wi][0] = 0; }
+#define WHY(...) do { if (wi >= 0) snprintf(why_txt[wi], sizeof why_txt[wi], __VA_ARGS__); } while (0)
         char path[400]; snprintf(path, sizeof path, "%s/%s", shm_dir, n);
         int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);   /* never waits, never a link */
-        if (fd < 0) continue;
+        if (fd < 0) { WHY("open: %s", strerror(errno)); continue; }
         struct stat st;
-        if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size < 128 || st.st_size > (64 << 20)) { close(fd); continue; }
+        if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size < 128 || st.st_size > (64 << 20)) { WHY("not a plain file of 128 B..64 MB"); close(fd); continue; }
         void *mp = mmap(NULL, st.st_size, PROT_READ, MAP_SHARED, fd, 0);   /* PROT_READ: nothing here can write to it */
         close(fd);
-        if (mp == MAP_FAILED) continue;
+        if (mp == MAP_FAILED) { WHY("mmap: %s", strerror(errno)); continue; }
         rbuf *b = &bufs[nbufs]; memset(b, 0, sizeof *b);
         snprintf(b->name, sizeof b->name, "%.*s", (int)(L - 11), n);
         b->ino = st.st_ino; b->map = mp; b->size = st.st_size; b->e = 0;
-        if (find_header(b)) { munmap(mp, st.st_size); continue; }
+        int given = 0;
+        for (int k = 0; k < nlays; k++) if (!strcmp(lays[k].name, b->name)) {
+            layout *y = &lays[k];
+            uint32_t ss = y->fmt == 2 ? 2 : 4;
+            if (y->hdr + 24 <= b->size && y->data + (size_t)y->P * y->N * y->C * ss <= b->size) {
+                b->hdr = y->hdr; b->data = y->data; b->P = y->P; b->N = y->N; b->C = y->C; b->fmt = y->fmt; b->ss = ss; given = 1;
+            }
+        }
+        if (!given && find_header(b)) { WHY("size %ld: no header found", (long)st.st_size); munmap(mp, st.st_size); continue; }
+        WHY("ok%s size %ld hdr %zu data %zu", given ? " (layout given)" : "", (long)st.st_size, b->hdr, b->data);
         /* a microphone or a capture (the router writes, a client reads) is not where music is played */
-        b->media = !(strstr(b->name, "SOURCE") || strstr(b->name, "MIC") || strstr(b->name, "Sink_") || (L > 13 && n[L - 13] == '_' && n[L - 12] == 'c'));
+        b->media = strstr(b->name, "_48_") && !(strstr(b->name, "SOURCE") || strstr(b->name, "MIC") || strstr(b->name, "Sink_") || (L > 13 && n[L - 13] == '_' && n[L - 12] == 'c'));
         nbufs++;
     }
     closedir(dir);
@@ -260,10 +281,26 @@ static void drop_root(void) {
     if (setuid(0) == 0) { fprintf(stderr, "bass-tap: still root\n"); exit(1); }
 }
 
+/* our own CPU since the last call, in % of one core */
+static double cpu_now(struct rusage *ru0, struct timespec *t0, double last) {
+    struct rusage ru; getrusage(RUSAGE_SELF, &ru); struct timespec t1; clock_gettime(CLOCK_MONOTONIC, &t1);
+    double used = (ru.ru_utime.tv_sec - ru0->ru_utime.tv_sec + ru.ru_stime.tv_sec - ru0->ru_stime.tv_sec)
+        + (ru.ru_utime.tv_usec - ru0->ru_utime.tv_usec + ru.ru_stime.tv_usec - ru0->ru_stime.tv_usec) / 1e6;
+    double wall = (t1.tv_sec - t0->tv_sec) + (t1.tv_nsec - t0->tv_nsec) / 1e9;
+    if (wall < 0.2) return last;
+    *ru0 = ru; *t0 = t1;
+    return 100 * used / wall;
+}
+
 static void send_one(int c, const char *line) { send(c, line, strlen(line), MSG_DONTWAIT | MSG_NOSIGNAL); }
 
 static void scan_lines(int c) {
-    char l[400];
+    char l[600];
+    gid_t gs[32]; int ng = getgroups(32, gs);
+    int o = snprintf(l, sizeof l, "S uid %d gid %d groups", (int)getuid(), (int)getgid());
+    for (int i = 0; i < ng && o < 500; i++) { struct group *g = getgrgid(gs[i]); o += snprintf(l + o, sizeof l - o, " %d(%s)", (int)gs[i], g ? g->gr_name : "?"); }
+    snprintf(l + o, sizeof l - o, "\n"); send_one(c, l);
+    for (int i = 0; i < nwhy; i++) { snprintf(l, sizeof l, "F %s: %s\n", why_name[i], why_txt[i]); send_one(c, l); }
     snprintf(l, sizeof l, "S found %d buffers in %s\n", nbufs, shm_dir); send_one(c, l);
     for (int i = 0; i < nbufs; i++) {
         rbuf *b = &bufs[i];
@@ -302,7 +339,7 @@ int main(void) {
     char forced_name[256] = "", prefer[128] = "";
     struct rusage ru0; getrusage(RUSAGE_SELF, &ru0); double cpu = 0; struct timespec cpu_t0; clock_gettime(CLOCK_MONOTONIC, &cpu_t0);
     double bass_acc = 0, full_acc = 0; int beat_acc = 0;
-    fprintf(stderr, "bass-tap 0.2.0: listening on %s; buffers in %s, else capture %s\n", path, shm_dir, pcm_name);
+    fprintf(stderr, "bass-tap 0.2.1: listening on %s; buffers in %s, else capture %s\n", path, shm_dir, pcm_name);
 
     for (;;) {
         struct pollfd pf = { .fd = ls, .events = POLLIN };
@@ -322,6 +359,47 @@ int main(void) {
                     for (int t = 0; t < 30; t++) { for (int k = 0; k < nbufs; k++) { int f = read_new(&bufs[k], tmp); if (f > 0) { double e = 0; for (int j = 0; j < f; j++) e += tmp[j] * tmp[j]; bufs[k].e = e / f; } } usleep(10000); }
                     scan_lines(clients[i]); }
                 else if (!strncmp(cmd, "USE ", 4)) { snprintf(forced_name, sizeof forced_name, "%s", cmd + 4); forced = 1; want_pcm = 0; cur = -1; send_one(clients[i], "OK\n"); }
+                else if (!strncmp(cmd, "DUMP ", 5)) {
+                    /* DUMP <buffer> <offset> <length>: the bytes, hex, 32 a line (read only; at most 64 KB) */
+                    char nm[160]; long off = 0, len = 0;
+                    if (sscanf(cmd + 5, "%159s %ld %ld", nm, &off, &len) == 3) {
+                        if (!nbufs) scan_bufs();
+                        char path[400]; snprintf(path, sizeof path, "%s/%s_ringbuffer", shm_dir, nm);
+                        int fd = strchr(nm, '/') ? -1 : open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
+                        struct stat st;
+                        if (fd < 0 || fstat(fd, &st) || !S_ISREG(st.st_mode)) { char e[200]; snprintf(e, sizeof e, "D error %s\n", strerror(errno)); send_one(clients[i], e); if (fd >= 0) close(fd); }
+                        else {
+                            if (len > 65536) len = 65536;
+                            if (off < 0) off = 0;
+                            if (off > st.st_size) off = st.st_size;
+                            if (off + len > st.st_size) len = st.st_size - off;
+                            const uint8_t *mp = st.st_size ? mmap(NULL, st.st_size, PROT_READ, MAP_SHARED, fd, 0) : MAP_FAILED;
+                            close(fd);
+                            char hd[120]; snprintf(hd, sizeof hd, "D size %ld\n", (long)st.st_size); send_one(clients[i], hd);
+                            if (mp != MAP_FAILED) {
+                                for (long q = off; q < off + len; q += 32) {
+                                    char hx[200]; int h = snprintf(hx, sizeof hx, "D %06lx", q);
+                                    for (long z = q; z < q + 32 && z < off + len; z++) h += snprintf(hx + h, sizeof hx - h, "%s%02x", (z - q) % 4 ? "" : " ", mp[z]);
+                                    snprintf(hx + h, sizeof hx - h, "\n");
+                                    /* blocking briefly is fine here: the client asked for it */
+                                    send(clients[i], hx, strlen(hx), MSG_NOSIGNAL);
+                                }
+                                munmap((void *)mp, st.st_size);
+                            }
+                        }
+                    }
+                }
+                else if (!strncmp(cmd, "LAYOUT ", 7)) {
+                    /* LAYOUT <buffer> <header offset> <data offset> <period> <periods> <channels> <format 1|2|3> */
+                    layout y; memset(&y, 0, sizeof y); unsigned long h, dd; unsigned P, N, C, f;
+                    if (sscanf(cmd + 7, "%119s %lu %lu %u %u %u %u", y.name, &h, &dd, &P, &N, &C, &f) == 7 && P && N && C && C <= 32 && f >= 1 && f <= 3 && nlays < 16) {
+                        y.hdr = h; y.data = dd; y.P = P; y.N = N; y.C = C; y.fmt = f;
+                        int k = 0; while (k < nlays && strcmp(lays[k].name, y.name)) k++;
+                        lays[k] = y; if (k == nlays) nlays++;
+                        scanned_at = 0; nbufs = nbufs ? nbufs : 0; unmap_all(); cur = -1;
+                        send_one(clients[i], "OK\n");
+                    } else send_one(clients[i], "ERR LAYOUT\n");
+                }
                 else if (!strncmp(cmd, "PREFER ", 7)) { snprintf(prefer, sizeof prefer, "%s", cmd + 7); forced = 0; want_pcm = 0; send_one(clients[i], "OK\n"); }
                 else if (!strncmp(cmd, "AUTO", 4)) { forced = 0; want_pcm = 0; prefer[0] = 0; cur = -1; send_one(clients[i], "OK\n"); }
                 else if (!strncmp(cmd, "PCM", 3)) { want_pcm = 1; cur = -1; send_one(clients[i], "OK\n"); }
@@ -337,7 +415,7 @@ int main(void) {
 
         int frames = 0;
         if (!want_pcm) {
-            if (!nbufs || time(NULL) - scanned_at >= 5) {
+            if (time(NULL) - scanned_at >= 5) {
                 /* (again every 5 s: a source that started later, a buffer made again) */
                 int had = nbufs;
                 char curname[160] = ""; if (cur >= 0) snprintf(curname, sizeof curname, "%s", bufs[cur].name);
@@ -347,6 +425,7 @@ int main(void) {
                 }
                 scanned_at = time(NULL);
             }
+            if (nbufs && pcm) { p_close(pcm); pcm = NULL; }   /* buffers came: the old capture is not needed */
             /* every buffer moved on; the loudest media one is listened to */
             int best = -1;
             for (int k = 0; k < nbufs; k++) {
@@ -381,14 +460,9 @@ int main(void) {
                 dsp_block(&d, mono, frames, &br, &fr, &bt);
                 bass_acc += br * br; full_acc += fr * fr; beat_acc |= bt; blocks++;
             }
-            if (time(NULL) != mode_at) {
+            if (nbufs && time(NULL) != mode_at) {   /* none readable at all: the old capture below says M pcm */
                 mode_at = time(NULL);
-                /* our own CPU over the last second, in % of one core */
-                struct rusage ru; getrusage(RUSAGE_SELF, &ru); struct timespec t1; clock_gettime(CLOCK_MONOTONIC, &t1);
-                double used = (ru.ru_utime.tv_sec - ru0.ru_utime.tv_sec + ru.ru_stime.tv_sec - ru0.ru_stime.tv_sec)
-                    + (ru.ru_utime.tv_usec - ru0.ru_utime.tv_usec + ru.ru_stime.tv_usec - ru0.ru_stime.tv_usec) / 1e6;
-                double wall = (t1.tv_sec - cpu_t0.tv_sec) + (t1.tv_nsec - cpu_t0.tv_nsec) / 1e9;
-                if (wall > 0.2) { cpu = 100 * used / wall; ru0 = ru; cpu_t0 = t1; }
+                cpu = cpu_now(&ru0, &cpu_t0, cpu);
                 char l[300];
                 if (cur >= 0) snprintf(l, sizeof l, "M shm %s cpu=%.1f\n", bufs[cur].name, cpu);
                 else snprintf(l, sizeof l, "M none %d cpu=%.1f\n", nbufs, cpu);
@@ -423,7 +497,7 @@ int main(void) {
             dsp_init(&d);
             fprintf(stderr, "bass-tap: capturing\n");
         }
-        if (time(NULL) != mode_at) { mode_at = time(NULL); char l[200]; snprintf(l, sizeof l, "M pcm %s\n", pcm_name); send_all(l); }
+        if (time(NULL) != mode_at) { mode_at = time(NULL); cpu = cpu_now(&ru0, &cpu_t0, cpu); char l[300]; snprintf(l, sizeof l, "M pcm %s cpu=%.1f\n", pcm_name, cpu); send_all(l); }
         long n = p_readi(pcm, sbuf, BLOCK);
         if (n == -EAGAIN) { usleep(5000); continue; }
         if (n < 0) {

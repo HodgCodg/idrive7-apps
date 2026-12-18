@@ -34,6 +34,10 @@ const ROUTE_EVERY_MS = 3000;          // what is playing, asked again this often
 const STALE_MS = 400;                 // no level line for this long: the level falls to 0
 // the audio manager's media source -> part of its router buffer's name (/dev/shm/smartx_<port>_ringbuffer, car 2026-12)
 const BUFFER_OF = { CarPlayMedia: 'CarPlayMain_CF_48', AndroidAutoMedia: 'AndroidAutoMedia_CF_48', CarLifeMedia: 'CarLifeMedia_CF_48', SDARS_IP: 'SDARS_IP_CF_48' };
+// router buffers whose header bass-tap's search does not find on this firmware: sent to it on each connection
+// ('LAYOUT <buffer> <header offset> <data offset> <period> <periods> <channels> <format 1 f32|2 s16|3 s32>'),
+// so a firmware difference is fixed over the air, without a new tool
+const LAYOUTS = [];
 const SILENT_HOLD_MS = 1500;          // that long below SILENT_DB before it says 'silent'
 const SILENT_DB = -70;                // full band below this: nothing is playing (or the route carries nothing)
 const RETRY_MS = 5000;                // the socket gone: tried again this often
@@ -93,6 +97,7 @@ class Bass extends EventEmitter {
         const s = net.connect(this.sock);
         this._s = s;
         this._tapMode = undefined; this._tapSrc = ''; this._connAt = this.now(); this._prefer = undefined;
+        s.on('connect', () => { for (const l of LAYOUTS) s.write('LAYOUT ' + l + '\n'); });
         s.setEncoding('utf8');
         s.on('data', (d) => {
             buf += d;
