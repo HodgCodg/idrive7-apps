@@ -467,7 +467,7 @@ mgu.run({
 
         // the Bass animation's line: what the tap hears, or why it hears nothing
         const BASS_STATES = { off: 'Pulses with the bass of the music', 'no-tool': 'Needs the Bass tap tool (Store)', routing: 'Connecting to the music...',
-            refused: 'The car will not share the music', 'no-music': 'Waiting for music', silent: 'Listening: nothing heard', error: 'Tap: ', live: 'Bass ' };
+            refused: 'The car will not share the music', unshared: 'The car does not share this source', 'no-music': 'Waiting for music', silent: 'Listening: nothing heard', error: 'Tap: ', live: 'Bass ' };
         function bassText() {
             const st = bass ? bass.state : 'off', base = BASS_STATES[st] || st;
             if (st === 'live') return base + Math.round(bass.level() * 100) + '%' + (bass.beat() ? '  *' : '');
@@ -522,11 +522,15 @@ mgu.run({
             'no-tool': ['Needs the Bass tap tool', 'Install "Bass tap" from the MGU Store.'],
             routing: ['Connecting to the music...', ''],
             refused: ['The car will not share the music', 'Try another audio source.'],
+            unshared: ['Not shared by the car', 'Bass works with the radio only.'],
             'no-music': ['Waiting for music', 'Play radio, CarPlay, Bluetooth or USB.'],
             silent: ['Listening', 'Nothing heard: paused or very quiet.'],
             live: ['Listening', ''],
             error: ['Problem', ''],
         };
+        const FRIENDLY = { CarPlayMedia: 'CarPlay', AndroidAutoMedia: 'Android Auto', ExternalDeviceBtA: 'Bluetooth', ExternalDeviceBtB: 'Bluetooth',
+            ExternalDeviceUsbFrontA: 'USB', ExternalDeviceUsbFrontB: 'USB', ExternalDeviceUsbFrontASingle: 'USB', ExternalDeviceUsbFrontBSingle: 'USB' };
+        const friendly = (n) => FRIENDLY[n] || n || 'this source';
         function drawMusic(cv, t) {
             const l = control.look(), on = control.on() && l.kind === 'bass';
             G.panel(cv, t, 24, 44, 760, 468, 'Bass light show');
@@ -544,6 +548,7 @@ mgu.run({
             const st = on && bass ? bass.state : 'off';
             let m = MUSIC_STATES[st] || [st, ''], warn = st === 'error' || st === 'refused' || st === 'no-tool';
             if (st === 'error') m = [m[0], bass.why.slice(0, 44)];
+            if (st === 'unshared') m = [friendly(bass.why) + ' is not shared', m[1]];
             if (on && lights.state !== 'ours') {
                 m = others.comfort ? ['Another ambient app is on', 'See the Color tab'] : lights.state === 'none' ? ['The car\'s lights did not answer', 'See the Color tab'] : ['Waiting for the car\'s lights...', ''];
                 warn = lights.state === 'none' || others.comfort;

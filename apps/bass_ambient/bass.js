@@ -113,7 +113,7 @@ class Bass extends EventEmitter {
             const v = +p[1];
             if (!(v >= 0 && v <= 1)) return;
             this._lvl = v; if (+p[2]) this._beatAt = this.now(); this._bass = +p[3]; this._full = +p[4]; this._at = this.now();
-            if (this.state === 'refused' || this.state === 'no-music') return;
+            if (this.state === 'refused' || this.state === 'no-music' || this.state === 'unshared') return;
             if (this._ours) this._set(this._full < SILENT_DB ? 'silent' : 'live', '');
         } else if (p[0] === 'E') {
             this._lvl = 0;
@@ -134,7 +134,8 @@ class Bass extends EventEmitter {
         if (!classes) {
             const l = ((await this._call('getListMainSources')) || {}).listMainSources || [];
             classes = this._classes = {};
-            l.forEach((s) => { classes[s.sourceID] = s.sourceClassID; });
+            this._names = {};
+            l.forEach((s) => { classes[s.sourceID] = s.sourceClassID; this._names[s.sourceID] = s.name; });
         }
         const on = conns.filter((c) => SPEAKERS.indexOf(c.sinkID) >= 0 && /CONNECTED/.test(String(c.connectionState)) && !/DIS/.test(String(c.connectionState)));
         const media = on.filter((c) => classes[c.sourceID] === MEDIA_CLASS);
@@ -166,6 +167,17 @@ class Bass extends EventEmitter {
             // the speakers must still have it: else this was a move, not a second route
             await new Promise((res) => setTimeout(res, 600));
             const after = connsOf(await this._call('getListMainConnections'));
+            // accepted but never made (seen on the car 2026-12-18: CarPlayMedia to the song-recognition sink, while the
+            // satellite radio worked): the tap would only ever hear silence, so say so instead
+            if (!after.some((c) => c.mainConnectionID === conn)) {
+                this._ours = null;
+                await this._call('disconnect', { mainConnectionID: conn }).catch(() => {});
+                const name = (this._names && this._names[now.src]) || 'source ' + now.src;
+                this.log.warn('bass: ' + name + ' to the tap was accepted but never connected: the car does not share it');
+                this._refused = now.src;
+                this._set('unshared', name);
+                return;
+            }
             const kept = this._ours.speakers.every((sk) => after.some((c) => c.sourceID === now.src && c.sinkID === sk && !/DIS/.test(String(c.connectionState))));
             if (!kept) {
                 const lost = this._ours.speakers;

@@ -43,6 +43,7 @@ function manager(o) {
             if (m === 'connect') {
                 const id = st.next++;
                 if (o.moves && a.sinkID === 256) st.conns = st.conns.filter((c) => c.sourceID !== a.sourceID);
+                if (o.ghost && a.sinkID === 256) return { mainConnectionID: st.next++, amError: 'E_OK' };   // accepted, never made (CarPlay on the car)
                 st.conns.push({ mainConnectionID: id, sourceID: a.sourceID, sinkID: a.sinkID, connectionState: 'CS_CONNECTED' });
                 return { mainConnectionID: id, amError: 'E_OK' };
             }
@@ -111,6 +112,18 @@ function manager(o) {
     await wait(900);
     ok(b4.state === 'no-tool', 'no socket: asks for the tool');
     await b4.stop();
+
+    // accepted but never made (CarPlay to the song-recognition sink on the car): 'unshared', its id disconnected, not tried again
+    const m6 = manager({ ghost: true });
+    const b6 = new Bass({ signals: m6.signals, log, sock });
+    b6.start();
+    await wait(1500);
+    ok(b6.state === 'unshared' && !b6._ours, 'accepted but never connected: unshared (' + b6.state + ')');
+    ok(m6.st.calls.some((c) => c[0] === 'disconnect'), 'its connection id given back');
+    const tries = m6.st.calls.filter((c) => c[0] === 'connect').length;
+    await wait(3500);
+    ok(m6.st.calls.filter((c) => c[0] === 'connect').length === tries && b6.state === 'unshared', 'not tried again for the same source');
+    await b6.stop();
 
     // stopped while a route is on its way (seen on the car 2026-12-18): nothing left on the tap sink, 'off', and it starts again
     const m5 = manager({ slow: 150 });
