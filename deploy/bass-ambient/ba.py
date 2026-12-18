@@ -6,6 +6,9 @@
   ba.py off                    the car's own colour back
   ba.py test [ms]              every animation and speed in turn (ms each, default 8000), then the look from before;
                                waits and prints the results
+  ba.py probe <source> [ms]    can that audio source reach the Bass tap? connects it to the song-recognition sink for
+                               ms (default 4000), reports what the tap heard, ALWAYS disconnects (bass.js probe)
+  ba.py audio                  the audio manager's connections, sources and sinks
   ba.py push [--dry-run]       sign and send the app's code (the PUSHED branch, a clean worktree); runs from the next start
   ba.py rollback               the payload before (or the Store's) from the next start
 
@@ -140,6 +143,11 @@ def main():
             if t.get('done'):
                 break
         show_test(t)
+    elif a[0] == 'probe':
+        ms = int(a[2]) if len(a) > 2 else 4000
+        print(json.dumps(call(car, '/ba/probe?source=%s&ms=%d' % (a[1], ms), 'POST', b'', timeout=ms / 1000 + 30), indent=1))
+    elif a[0] == 'audio':
+        print(json.dumps(call(car, '/ba/audio'), indent=1))
     elif a[0] == 'push':
         push(car)
     elif a[0] == 'rollback':

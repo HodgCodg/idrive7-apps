@@ -196,6 +196,67 @@ class Bass extends EventEmitter {
         } finally { this._busy = false; }
     }
 
+    /**
+     * remote.js /ba/probe: can another source reach the tap? (2026-12-18: a cabin microphone source, so Bass hears
+     * CarPlay through the speakers.) Guarded: not while Bass runs, nor while a call / voice source (class 3) is
+     * connected; the speakers' media connection checked after 600 ms and the probe undone at once if it moved; ours
+     * ALWAYS disconnected at the end. Returns what the tap heard (bass and full-band dB, levels, kicks).
+     */
+    async probe(src, ms) {
+        if (this._run) return { ok: false, why: 'Bass is running: turn it off first' };
+        if (this._probing) return { ok: false, why: 'a probe is running' };
+        this._probing = true;
+        const r = { source: src, ms };
+        let conn = 0, sock = null;
+        try {
+            const sources = ((await this._call('getListMainSources')) || {}).listMainSources || [];
+            const cls = {}, names = {};
+            sources.forEach((x) => { cls[x.sourceID] = x.sourceClassID; names[x.sourceID] = x.name; });
+            r.name = names[src] || null;
+            const before = connsOf(await this._call('getListMainConnections'));
+            r.before = before.map((c) => c.sourceID + '>' + c.sinkID);
+            const busy = before.filter((c) => cls[c.sourceID] === 3 && c.sourceID !== src);
+            if (busy.length) return Object.assign(r, { ok: false, why: 'a call or voice source is connected: ' + busy.map((c) => names[c.sourceID] || c.sourceID).join(', ') });
+            const speakers = before.filter((c) => SPEAKERS.indexOf(c.sinkID) >= 0 && cls[c.sourceID] === MEDIA_CLASS);
+            const res = await this._call('connect', { sourceID: src, sinkID: TAP_SINK });
+            r.connect = res;
+            conn = res && res.mainConnectionID;
+            if (!conn) return Object.assign(r, { ok: false, why: 'connect refused' });
+            await new Promise((x) => setTimeout(x, 600));
+            const after = connsOf(await this._call('getListMainConnections'));
+            r.after = after.map((c) => c.sourceID + '>' + c.sinkID + ' ' + String(c.connectionState).replace('CS_', ''));
+            r.made = after.some((c) => c.mainConnectionID === conn);
+            r.musicKept = speakers.every((sp) => after.some((c) => c.mainConnectionID === sp.mainConnectionID));
+            if (!r.musicKept) { this.log.warn('bass: probe ' + src + ' moved the music: undone'); return Object.assign(r, { ok: false, why: 'the music left the speakers: undone' }); }
+            if (!r.made) return Object.assign(r, { ok: false, why: 'accepted but never connected' });
+            // listen
+            const lines = [];
+            await new Promise((done) => {
+                let buf = '';
+                sock = net.connect(this.sock);
+                sock.setEncoding('utf8');
+                sock.on('data', (d) => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { lines.push(buf.slice(0, i)); buf = buf.slice(i + 1); } });
+                sock.on('error', (e) => { r.tapError = String(e.code || e); done(); });
+                setTimeout(done, ms);
+            });
+            const L = lines.map((l) => l.split(' ')).filter((p) => p[0] === 'L');
+            const num = (i) => L.map((p) => +p[i]).sort((a, b) => a - b);
+            const stat = (v) => (v.length ? { min: v[0], median: v[v.length >> 1], max: v[v.length - 1] } : null);
+            const after2 = connsOf(await this._call('getListMainConnections'));
+            r.musicKeptAtEnd = speakers.every((sp) => after2.some((c) => c.mainConnectionID === sp.mainConnectionID));
+            Object.assign(r, { ok: true, lines: L.length, level: stat(num(1)), beats: L.filter((p) => +p[2]).length, bassDb: stat(num(3)), fullDb: stat(num(4)),
+                errors: lines.filter((l) => l[0] === 'E').slice(0, 3) });
+            return r;
+        } catch (e) {
+            return Object.assign(r, { ok: false, why: String(e && e.message || e) });
+        } finally {
+            if (sock) { try { sock.destroy(); } catch (e) { /* ignore */ } }
+            if (conn) { try { r.disconnect = await this._call('disconnect', { mainConnectionID: conn }); } catch (e) { r.disconnect = String(e); } }
+            this._probing = false;
+            this.log.info('bass: probe ' + src + ': ' + JSON.stringify({ ok: r.ok, why: r.why, made: r.made, fullDb: r.fullDb }).slice(0, 200));
+        }
+    }
+
     /** what the audio manager has now (remote.js /ba/audio) */
     async audio() {
         const conns = connsOf(await this._call('getListMainConnections'));

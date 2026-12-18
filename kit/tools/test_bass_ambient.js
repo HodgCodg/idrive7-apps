@@ -51,7 +51,7 @@ function manager(o) {
             throw new Error('unknown ' + m);
         },
     };
-    return { st, signals };
+    return { st, signals, sources };
 }
 
 (async () => {
@@ -124,6 +124,22 @@ function manager(o) {
     await wait(3500);
     ok(m6.st.calls.filter((c) => c[0] === 'connect').length === tries && b6.state === 'unshared', 'not tried again for the same source');
     await b6.stop();
+
+    // probe: another source to the tap, listened to, ALWAYS disconnected; refused while a voice source is connected
+    const m7 = manager({});
+    const b7 = new Bass({ signals: m7.signals, log, sock });
+    const pr = await b7.probe(1, 600);
+    ok(pr.made && pr.musicKept && pr.ok, 'probe: made, the music kept (' + JSON.stringify(pr).slice(0, 120) + ')');
+    ok(!m7.st.conns.some((c) => c.sinkID === 256), 'probe: its connection taken away at the end');
+    const m8 = manager({ moves: true });
+    const pr8 = await new Bass({ signals: m8.signals, log, sock }).probe(266, 600);
+    ok(!pr8.ok && /left the speakers/.test(pr8.why) && !m8.st.conns.some((c) => c.sinkID === 256), 'probe: a move undone at once');
+    const m9 = manager({});
+    m9.st.conns.push({ mainConnectionID: 50, sourceID: 275, sinkID: 1, connectionState: 'CS_CONNECTED' });
+    m9.sources.push({ sourceID: 276, sourceClassID: 3 });
+    m9.st.conns.push({ mainConnectionID: 51, sourceID: 276, sinkID: 1, connectionState: 'CS_CONNECTED' });
+    const pr9 = await new Bass({ signals: m9.signals, log, sock }).probe(1, 600);
+    ok(!pr9.ok && /call or voice/.test(pr9.why) && !m9.st.calls.some((c) => c[0] === 'connect'), 'probe: not while a call or voice source is on');
 
     // stopped while a route is on its way (seen on the car 2026-12-18): nothing left on the tap sink, 'off', and it starts again
     const m5 = manager({ slow: 150 });

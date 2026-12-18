@@ -126,6 +126,12 @@ class Remote {
                     this.o.control.setLook(patch);
                     return send(res, 200, { ok: true, look: this.o.control.look() });
                 }
+                if (p === '/ba/probe') {
+                    const src = Number(u.query.source), ms = Math.max(1000, Math.min(10000, Number(u.query.ms) || 4000));
+                    if (!(src > 0)) return send(res, 400, { error: 'source=<id>' });
+                    this.o.bass.probe(src, ms).then((r) => send(res, 200, r), (e) => send(res, 500, { error: String(e) }));
+                    return;
+                }
                 if (p === '/ba/off') { this.o.control.carColor(); return send(res, 200, { ok: true }); }
                 if (p === '/ba/test') {
                     if (this.test && !this.test.done) return send(res, 409, { error: 'a test is running' });
