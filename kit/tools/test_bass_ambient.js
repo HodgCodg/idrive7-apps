@@ -18,11 +18,16 @@ const up = { part: 'upper', name: 'Dash line center', y: 0.15 }, low = { part: '
 let b = { level: 0, beat: 0 };
 S.setBass(() => b);
 ok(S.KINDS.indexOf('bass') >= 0 && S.moves(scene) && S.NAMES.bass === 'Bass', 'bass is a moving kind with a name');
-ok(S.lightAt(scene, up, 0).bright === 40, 'silence: the floor (40% at Normal)');
+ok(S.lightAt(scene, up, 0).bright === 30, 'silence: the floor (30% at Normal)');
 b = { level: 0, beat: 0, live: false };
 ok(S.lightAt(scene, up, 0).bright === 100 && S.lightAt(scene, low, 0).bright === 100, 'no music: a steady glow at full brightness, the footwells too');
 b = { level: 0, beat: 0 };
 ok(Object.keys(S.BASS_FLOOR).every((k) => S.BASS_FLOOR[k] >= 0.25), 'no floor under 25% (the footwells are not seen at 15%)');
+// steady bass no longer holds the lights near full (0.1.8: level 0.7 gave 82% at Normal, a kick 100%)
+b = { level: 0.7, beat: 0 };
+ok(S.lightAt(scene, up, 0).bright <= 55, 'steady bass (0.7) at Normal stays near the floor: ' + S.lightAt(scene, up, 0).bright);
+ok(S.lightAt(Object.assign({}, scene, { speed: 3 }), up, 0).bright <= 35, 'steady bass (0.7) at Punchy stays at the floor: ' + S.lightAt(Object.assign({}, scene, { speed: 3 }), up, 0).bright);
+ok(S.lightAt(Object.assign({}, scene, { speed: 1 }), up, 0).bright > S.lightAt(scene, up, 0).bright, 'Gentle keeps more light than Normal on the same bass');
 b = { level: 1, beat: 0 };
 ok(S.lightAt(scene, up, 0).bright === 100 && String(S.lightAt(scene, low, 0).rgb) === '0,0,255' && S.lightAt(scene, low, 0).bright === 100, 'full bass: every light the glow color, full');
 ok(String(S.lightAt(scene, up, 0, { kick: true }).rgb) === '255,0,0' && String(S.lightAt(scene, low, 0, { kick: false }).rgb) === '0,0,255', 'the kick as lights.js hands it in');
@@ -32,7 +37,22 @@ b = { level: 0.5, beat: 0 };
 ok(String(S.lightAt(scene, up, 0).rgb) === '0,0,255', 'no kick: the upper color');
 ok(S.lightAt(Object.assign({}, scene, { speed: 3 }), up, 0).bright < S.lightAt(Object.assign({}, scene, { speed: 1 }), up, 0).bright, 'Fast goes darker between hits than Slow');
 S.setBass(null);
-ok(S.lightAt(scene, up, 0).bright === 40, 'no level source: the floor');
+ok(S.lightAt(scene, up, 0).bright === 30, 'no level source: the floor');
+
+// a jump in the level is a kick even when the tap does not flag one; a steady level is not; no double kick on one hit
+{
+    let t = 1000;
+    const bb = new Bass({ signals: {}, log, now: () => t });
+    const feed = (v, beat) => { bb._line('L ' + v + ' ' + (beat ? 1 : 0) + ' -20 -10'); };
+    feed(0.7, 0); t += 20; feed(0.72, 0); t += 20; feed(0.69, 0);
+    ok(!bb.beat(), 'a steady level: no kick');
+    t += 20; feed(0.25, 0); t += 20; feed(0.9, 0);
+    ok(bb.beat() === 1 && (bb._seq || 0) === 1, 'a jump 0.25 -> 0.9 within 100 ms: a kick');
+    t += 20; feed(0.3, 0); t += 20; feed(0.95, 0);
+    ok((bb._seq || 0) === 1, 'a second jump 40 ms later: the same hit, not another kick');
+    t += 300; feed(0.2, 0); t += 20; feed(0.3, 1);
+    ok((bb._seq || 0) === 2, "the tap's own beat still counts");
+}
 
 // a fake audio manager
 function manager(o) {

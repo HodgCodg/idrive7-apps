@@ -2,7 +2,7 @@
   "id": "bass_ambient",
   "title": "Bass Ambient",
   "description": "Ambient config with one more animation: the cabin light pulses with the bass of whatever is playing",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "vendor": "custom",
   "loggingId": "OAB3",
   "iconGlyph": "ambient",

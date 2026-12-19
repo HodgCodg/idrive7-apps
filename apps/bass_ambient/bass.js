@@ -47,6 +47,10 @@ const LAYOUTS = [
 const SILENT_HOLD_MS = 1500;          // that long below SILENT_DB before it says 'silent'
 const SILENT_DB = -70;                // full band below this: nothing is playing (or the route carries nothing)
 const RETRY_MS = 5000;                // the socket gone: tried again this often
+const ONSET_MS = 100;                 // a level jump counts as a kick: up by ONSET_RISE within this long
+const ONSET_RISE = 0.3;
+const ONSET_MIN = 0.55;               // ... to at least this level
+const ONSET_GAP_MS = 180;             // and this long after the last kick (no double kicks on one hit)
 const BEAT_HOLD_MS = 250;             // a kick counts this long: a light write (~200 ms) must be able to see it
 
 const connsOf = (r) => ((r && r.listConnections) || []);
@@ -168,7 +172,14 @@ class Bass extends EventEmitter {
         if (p[0] === 'L' && p.length >= 5) {
             const v = +p[1];
             if (!(v >= 0 && v <= 1)) return;
-            this._lvl = v; if (+p[2]) { this._onKick(this.now()); this._beatAt = this.now(); } this._bass = +p[3]; this._full = +p[4]; this._at = this.now();
+            const now = this.now();
+            // a kick: the tap's beat, or the level jumping (the tap's detector compares with a 0.5 s average, so on
+            // dense bass it misses hits that clearly show in the level): up ONSET_RISE within ONSET_MS, to at least ONSET_MIN
+            const hist = this._hist = (this._hist || []).filter((h) => now - h.t <= ONSET_MS);
+            const low = hist.reduce((m, h) => Math.min(m, h.v), v);
+            hist.push({ t: now, v });
+            const onset = v >= ONSET_MIN && v - low >= ONSET_RISE && now - this._beatAt >= ONSET_GAP_MS;
+            this._lvl = v; if (+p[2] || onset) { this._onKick(now); this._beatAt = now; } this._bass = +p[3]; this._full = +p[4]; this._at = now;
             if (this._full >= SILENT_DB) this._loudAt = this.now();
             // silent only after SILENT_HOLD_MS without sound: the gaps between kicks and short breaks are not silence
             const quiet = !(this.now() - (this._loudAt || 0) < SILENT_HOLD_MS);

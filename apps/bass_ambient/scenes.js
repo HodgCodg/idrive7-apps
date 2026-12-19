@@ -62,7 +62,11 @@ let bassOf = null;
 function setBass(fn) { bassOf = typeof fn === 'function' ? fn : null; }
 // the dimmest the lights go between hits, by speed (Slow keeps more light, Fast the least). Car-tested 2026-12-18:
 // the footwells' glow on the floor is not seen at 15% (the dash lines are), so no floor goes below 25%.
-const BASS_FLOOR = { 1: 0.6, 2: 0.4, 3: 0.25 };
+const BASS_FLOOR = { 1: 0.5, 2: 0.3, 3: 0.25 };
+// how the level lifts the lights between kicks: level ** curve. 0.1.8 was linear, and steady bass (level 0.6-1 for
+// most of a song) kept the lights near full, so a kick hardly showed (operator 2026-12-19: "not aggressive enough").
+// A steeper curve leaves the lights at the floor until the bass really peaks.
+const BASS_CURVE = { 1: 2, 2: 4, 3: 8 };
 
 /** What a light shows: the scene, the light ({ part, name, y }), t ms since the scene started; ctx (bass): { kick }. */
 function lightAt(scene, light, t, ctx) {
@@ -99,7 +103,8 @@ function lightAt(scene, light, t, ctx) {
         const floor = BASS_FLOOR[scene.speed] != null ? BASS_FLOOR[scene.speed] : BASS_FLOOR[2];
         const kick = ctx && ctx.kick !== undefined ? !!ctx.kick : !!b.beat;
         if (kick) return { rgb: (scene.lower || base).rgb, bright: Math.max(base.bright, (scene.lower || base).bright) };
-        return { rgb: base.rgb, bright: Math.round(base.bright * (floor + (1 - floor) * lv)) };
+        const curve = BASS_CURVE[scene.speed] != null ? BASS_CURVE[scene.speed] : BASS_CURVE[2];
+        return { rgb: base.rgb, bright: Math.round(base.bright * (floor + (1 - floor) * Math.pow(lv, curve))) };
     }
     case 'pulse': {
         // one long red: the lights are written one after the other, quick flashes would never reach them all
@@ -110,4 +115,4 @@ function lightAt(scene, light, t, ctx) {
     }
 }
 
-module.exports = { KINDS, NAMES, lightAt, setBass, BASS_FLOOR, setDecor, partOf, lasts, moves, hsv, hueOf, snapHue, stepHue, hex, mix };
+module.exports = { KINDS, NAMES, lightAt, setBass, BASS_FLOOR, BASS_CURVE, setDecor, partOf, lasts, moves, hsv, hueOf, snapHue, stepHue, hex, mix };

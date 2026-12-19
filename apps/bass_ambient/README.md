@@ -36,7 +36,7 @@ beat instead of a write after it. `POST /ba/sync?predict=0|1&offset=ms` switches
 `POST /ba/bench` (bench.js) times the car's write path. Status shows `writeMs`, `kicks` and `bass.sync`.
 
 Limits: one light write takes ~200 ms and the whole cabin is 2 writes, so the lights follow the bass about 2-5 times
-a second, not every drum hit. Speed sets how dark it goes between hits (Slow 60 %, Normal 40 %, Fast 25 %: lower and the footwells vanish), and with no music playing the lights hold a steady glow. On a kick
+a second, not every drum hit. Speed sets how dark it goes between hits (Slow 50 %, Normal 30 %, Fast 25 %: lower and the footwells vanish) and how steeply the bass level lifts them (level^2, ^4, ^8, so steady bass stays near the floor and a kick jumps to full). A sharp jump in the level counts as a kick even when bass-tap's beat detector misses it. With no music playing the lights hold a steady glow. On a kick
 the upper lights flash the lower color.
 
 **Status: not yet tried on a car.** The route to sink 256 and the capture are the unproven parts; `ba.py test` is how they get checked.
