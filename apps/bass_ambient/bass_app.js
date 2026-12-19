@@ -298,7 +298,7 @@ async function background(bg) {
     // the Bass animation (bass.js): the music routed to the song-recognition tap and its level read only while the
     // lights show it and someone is in the car; otherwise our route is taken away and the tap lets go of the port
     const bass = new Bass({ signals, log });
-    S.setBass(() => ({ level: bass.level(), beat: bass.beat() }));
+    S.setBass(() => ({ level: bass.level(), beat: bass.beat(), live: bass.state === 'live' }));
     lights.kickSrc = () => bass.kick();
     setInterval(() => {
         const want = !!(lights.scene && lights.scene.kind === 'bass') && lights.state === 'ours' && !control._away && !panicked;
@@ -574,7 +574,7 @@ mgu.run({
             cv.text('Style', 44, 316, 20, t.dim);
             G.segment(cv, t, 120, 284, 520, 52, [[1, 'Gentle'], [2, 'Normal'], [3, 'Punchy']]
                 .map(([v, n]) => ({ label: n, run: () => { control.setLook(on ? { speed: v } : { kind: 'bass', speed: v }); return redraw(); }, on: (l.speed || 2) === v, key: 'mu-sp-' + v })));
-            cv.text({ 1: 'Always lit, brighter on the bass', 2: 'Dims between hits', 3: 'Nearly dark between hits, full on a kick' }[l.speed || 2], 120, 366, 18, t.dim);
+            cv.text({ 1: 'Always lit, brighter on the bass', 2: 'Dims between hits', 3: 'Dimmest between hits, full on a kick' }[l.speed || 2], 120, 366, 18, t.dim);
             cv.text('The lights follow the bass about 4 times a second (the car takes ~200 ms a write).', 44, 470, 16, t.dim);
             cv.text('Not while the car\'s own ambient color is on, the Strobe runs, or the car is locked.', 44, 492, 16, t.dim);
 

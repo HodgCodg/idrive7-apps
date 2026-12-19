@@ -18,7 +18,11 @@ const up = { part: 'upper', name: 'Dash line center', y: 0.15 }, low = { part: '
 let b = { level: 0, beat: 0 };
 S.setBass(() => b);
 ok(S.KINDS.indexOf('bass') >= 0 && S.moves(scene) && S.NAMES.bass === 'Bass', 'bass is a moving kind with a name');
-ok(S.lightAt(scene, up, 0).bright === 15, 'silence: the floor (15% at Normal)');
+ok(S.lightAt(scene, up, 0).bright === 40, 'silence: the floor (40% at Normal)');
+b = { level: 0, beat: 0, live: false };
+ok(S.lightAt(scene, up, 0).bright === 100 && S.lightAt(scene, low, 0).bright === 100, 'no music: a steady glow at full brightness, the footwells too');
+b = { level: 0, beat: 0 };
+ok(Object.keys(S.BASS_FLOOR).every((k) => S.BASS_FLOOR[k] >= 0.25), 'no floor under 25% (the footwells are not seen at 15%)');
 b = { level: 1, beat: 0 };
 ok(S.lightAt(scene, up, 0).bright === 100 && String(S.lightAt(scene, low, 0).rgb) === '0,0,255' && S.lightAt(scene, low, 0).bright === 100, 'full bass: every light the glow color, full');
 ok(String(S.lightAt(scene, up, 0, { kick: true }).rgb) === '255,0,0' && String(S.lightAt(scene, low, 0, { kick: false }).rgb) === '0,0,255', 'the kick as lights.js hands it in');
@@ -28,7 +32,7 @@ b = { level: 0.5, beat: 0 };
 ok(String(S.lightAt(scene, up, 0).rgb) === '0,0,255', 'no kick: the upper color');
 ok(S.lightAt(Object.assign({}, scene, { speed: 3 }), up, 0).bright < S.lightAt(Object.assign({}, scene, { speed: 1 }), up, 0).bright, 'Fast goes darker between hits than Slow');
 S.setBass(null);
-ok(S.lightAt(scene, up, 0).bright === 15, 'no level source: the floor');
+ok(S.lightAt(scene, up, 0).bright === 40, 'no level source: the floor');
 
 // a fake audio manager
 function manager(o) {

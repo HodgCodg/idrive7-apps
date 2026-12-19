@@ -60,8 +60,9 @@ const partOf = (light) => (light.part === 'upper' && decorLower && /\bdecor\b/i.
 /** The Bass animation's level: a function giving { level: 0..1, beat: 0|1 } (bass.js), or null. */
 let bassOf = null;
 function setBass(fn) { bassOf = typeof fn === 'function' ? fn : null; }
-// the dimmest the lights go between hits, by speed (Slow keeps more light, Fast is all or nothing)
-const BASS_FLOOR = { 1: 0.35, 2: 0.15, 3: 0.04 };
+// the dimmest the lights go between hits, by speed (Slow keeps more light, Fast the least). Car-tested 2026-12-18:
+// the footwells' glow on the floor is not seen at 15% (the dash lines are), so no floor goes below 25%.
+const BASS_FLOOR = { 1: 0.6, 2: 0.4, 3: 0.25 };
 
 /** What a light shows: the scene, the light ({ part, name, y }), t ms since the scene started; ctx (bass): { kick }. */
 function lightAt(scene, light, t, ctx) {
@@ -93,6 +94,8 @@ function lightAt(scene, light, t, ctx) {
     }
     case 'bass': {
         const b = (bassOf && bassOf()) || { level: 0, beat: 0 }, lv = Math.max(0, Math.min(1, +b.level || 0));
+        // no music to follow (nothing playing, a pause): a steady glow, every light at its brightness
+        if (b.live === false) return { rgb: base.rgb, bright: base.bright };
         const floor = BASS_FLOOR[scene.speed] != null ? BASS_FLOOR[scene.speed] : BASS_FLOOR[2];
         const kick = ctx && ctx.kick !== undefined ? !!ctx.kick : !!b.beat;
         if (kick) return { rgb: (scene.lower || base).rgb, bright: Math.max(base.bright, (scene.lower || base).bright) };
