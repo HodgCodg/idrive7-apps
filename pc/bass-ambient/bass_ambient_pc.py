@@ -17,8 +17,9 @@ The same as the car, from the app's own code:
     slowly falling peak (0..1 at any volume), a beat where it jumps clearly above its 0.5 s average; and the app's
     (apps/bass_ambient/bass.js): a level jump also counts as a kick, a kick lasts 250 ms, quiet for 1.5 s is no music.
   - the Bass look (apps/bass_ambient/scenes.js): every light the glow color, brighter with the bass, down to the
-    speed's floor between hits (Slow 60 %, Normal 40 %, Fast 25 %); on a kick every light flashes the kick color at
-    full; no music: a steady glow.
+    speed's floor between hits (Slow 50 %, Normal 30 %, Fast 25 %), the level counting as level^2, ^4 or ^8 so steady
+    bass stays near the floor; on a kick every light flashes the kick color at
+    the look's brightness; no music: a steady glow.
   - the car's timing (apps/bass_ambient/lights.js, measured on a G20 2026-12-18): one light write at a time, about
     about 250 ms apart (4 a second), worked out when it starts and seen when it ends; a kick goes out once, with the next write.
     --instant leaves that out.
@@ -43,7 +44,8 @@ SILENT_DB = -70
 BEAT_HOLD_MS = 250
 ONSET_MS, ONSET_RISE, ONSET_MIN, ONSET_GAP_MS = 100, 0.3, 0.55, 180
 KICK_FRESH_MS = 350          # lights.js: a kick goes out with a write that starts within this long of it
-BASS_FLOOR = {1: 0.6, 2: 0.4, 3: 0.25}
+BASS_FLOOR = {1: 0.5, 2: 0.3, 3: 0.25}
+BASS_CURVE = {1: 2, 2: 4, 3: 8}  # scenes.js 0.1.9: the level lifts the lights as level ** curve
 SPEEDS = {1: 'Slow', 2: 'Normal', 3: 'Fast'}
 CAR_PURPLE = (120, 60, 255)  # the car's default ambient color
 
@@ -243,10 +245,10 @@ class Look:
         """-> (rgb, bright 0..100)"""
         if not s['live']:
             return self.glow, self.bright
-        if kick:
-            return self.kick, max(self.bright, 100)
+        if kick:                         # (scenes.js: the look's own brightness, not more)
+            return self.kick, self.bright
         floor = BASS_FLOOR.get(self.speed, BASS_FLOOR[2])
-        lv = max(0.0, min(1.0, s['level']))
+        lv = max(0.0, min(1.0, s['level'])) ** BASS_CURVE.get(self.speed, BASS_CURVE[2])
         return self.glow, round(self.bright * (floor + (1 - floor) * lv))
 
 
@@ -344,6 +346,16 @@ def parse_color(s):
     return tuple(int(s[i:i + 2], 16) for i in (0, 2, 4))
 
 
+def pick_targets(mons, which, window):
+    """-> [(monitor or None, name)]: the monitors that glow (which: '2,3', or None: every one but the main one), or
+    one window (window, monitors unknown, or none picked)"""
+    if window or not mons:
+        return [(None, 'window')]
+    pick = [int(x) for x in which.split(',') if x.strip()] if which else None
+    out = [(m, '%d %s' % (i, m[5])) for i, m in enumerate(mons, 1) if (i in pick if pick else not m[4])]
+    return out or [(None, 'window')]
+
+
 # ---------------------------------------------------------------- the windows
 
 def run(args):
@@ -385,17 +397,9 @@ def run(args):
     root.bind('<Escape>', quit_)
 
     # the glowing screens
-    targets = []
-    if args.window or mons is None:
-        targets = [(None, 'window')]
-    else:
-        pick = [int(x) for x in args.monitors.split(',')] if args.monitors else None
-        for i, m in enumerate(mons, 1):
-            if (pick and i in pick) or (not pick and not m[4]):
-                targets.append((m, '%d %s' % (i, m[5])))
-        if not targets:
-            targets = [(None, 'window')]
-            print('only one monitor: a window instead (or --monitors 1 for the main one)')
+    targets = pick_targets(mons, args.monitors, args.window)
+    if targets == [(None, 'window')] and mons and not args.window:
+        print('no monitor to glow: a window instead (--list shows them; --monitors 1 for the main one)')
     glows = []
     for m, name in targets:
         w = tk.Toplevel(root)

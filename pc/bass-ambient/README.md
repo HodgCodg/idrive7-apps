@@ -34,8 +34,8 @@ The speed, colors and car timing can also be changed in the control window while
 - **The bass detection** is the car's own, ported from the Bass tap tool and the app. It hears the bass under
   150 Hz and adjusts to the volume. A sharp jump counts as a kick. After 1.5 s of quiet it treats the music as
   stopped and holds a steady glow.
-- **The look** is the app's Bass look. The lights get brighter with the bass and dim between hits to 60 %, 40 % or
-  25 % (Slow, Normal, Fast). On a kick they flash the kick color at full brightness.
+- **The look** is the app's Bass look. Between hits the lights sit at 50 %, 30 % or 25 % (Slow, Normal, Fast) and only
+  get brighter when the bass really peaks. On a kick they flash the kick color at the look's brightness.
 - **Car timing** (on by default) copies the car's light writes. The car sends one write at a time, about 4 a second
   (measured on the G20). So the screens change about 4 times a second, a little behind the music,
   just as the car does. Each kick shows once. Turn it off to see what the music looks like with instant lights.
@@ -48,4 +48,4 @@ within a few seconds.
 
 ## Checks
 
-`python3 test_bass_ambient_pc.py` runs the checks without a sound card or a screen.
+`py test_bass_ambient_pc.py` runs the checks without a sound card or a screen.

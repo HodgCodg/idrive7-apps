@@ -91,13 +91,15 @@ ok(not z.snapshot(3000)['live'] and z.kick_seq == 0, 'digital silence: no music,
 # the look
 look = B.Look((0, 0, 255), (255, 0, 0), 100, 2)
 ok(look.light({'live': False, 'level': 0}, False) == ((0, 0, 255), 100), 'no music: steady glow at full')
-ok(look.light({'live': True, 'level': 0}, False) == ((0, 0, 255), 40), 'Normal: 40% between hits')
+ok(look.light({'live': True, 'level': 0}, False) == ((0, 0, 255), 30), 'Normal: 30% between hits')
+ok(look.light({'live': True, 'level': 0.5}, False)[1] == 34, 'Normal: half the bass hardly lifts it (0.5^4)')
 ok(look.light({'live': True, 'level': 1}, False) == ((0, 0, 255), 100), 'full bass: full')
-ok(look.light({'live': True, 'level': 0.2}, True) == ((255, 0, 0), 100), 'a kick: the kick color at full')
+ok(look.light({'live': True, 'level': 0.2}, True) == ((255, 0, 0), 100), 'a kick: the kick color')
+ok(B.Look((0, 0, 255), (255, 0, 0), 80, 2).light({'live': True, 'level': 0.2}, True)[1] == 80, 'a kick: the look\'s brightness, as scenes.js (not more)')
 look.speed = 3
 ok(look.light({'live': True, 'level': 0}, False)[1] == 25, 'Fast: 25%')
 look.speed = 1
-ok(look.light({'live': True, 'level': 0}, False)[1] == 60, 'Slow: 60%')
+ok(look.light({'live': True, 'level': 0}, False)[1] == 50, 'Slow: 50%')
 
 # the car's writes: one each 200 ms, shown when it ends, each kick once
 bass2 = B.Bass()
@@ -124,6 +126,35 @@ ok(inst.tick(3001)[0] == (255, 0, 0), 'instant: the kick at once')
 ok(B.screen_color((255, 255, 255), 100) == '#ffffff' and B.screen_color((255, 0, 0), 0) == '#000000', 'screen color ends')
 ok(B.screen_color((255, 255, 255), 50) == '#bababa', 'half the light: sRGB ~0.73 (%s)' % B.screen_color((255, 255, 255), 50))
 ok(B.parse_color('#783cff') == (120, 60, 255), 'hex colors')
+
+# which monitors glow
+mons = [(0, 0, 1920, 1080, True, 'DISPLAY1'), (1920, 0, 2560, 1440, False, 'DISPLAY2'), (-1920, 0, 1920, 1080, False, 'DISPLAY3')]
+ok([t[1] for t in B.pick_targets(mons, None, False)] == ['2 DISPLAY2', '3 DISPLAY3'], 'default: every monitor but the main one')
+ok([t[1] for t in B.pick_targets(mons, '1,3', False)] == ['1 DISPLAY1', '3 DISPLAY3'], '--monitors 1,3')
+ok(B.pick_targets(mons[:1], None, False) == [(None, 'window')], 'only the main monitor: a window')
+ok(B.pick_targets(mons, None, True) == [(None, 'window')] and B.pick_targets(None, None, False) == [(None, 'window')], '--window; monitors unknown')
+ok(B.pick_targets(mons, '9', False) == [(None, 'window')], 'a monitor that is not there: a window')
+
+# the same numbers as the car app (a change there not made here fails)
+import re
+here = os.path.dirname(os.path.abspath(__file__))
+app = os.path.join(here, '..', '..', 'apps', 'bass_ambient')
+if os.path.isdir(app):
+    sc = open(os.path.join(app, 'scenes.js')).read()
+    m = re.search(r'const BASS_FLOOR = \{([^}]*)\}', sc)
+    floor = {int(k): float(v) for k, v in re.findall(r'(\d+):\s*([\d.]+)', m.group(1))} if m else None
+    ok(floor == B.BASS_FLOOR, 'BASS_FLOOR as scenes.js (%s)' % floor)
+    m = re.search(r'const BASS_CURVE = \{([^}]*)\}', sc)
+    curve = {int(k): float(v) for k, v in re.findall(r'(\d+):\s*([\d.]+)', m.group(1))} if m else None
+    ok(curve == {k: float(v) for k, v in B.BASS_CURVE.items()}, 'BASS_CURVE as scenes.js (%s)' % curve)
+    bj = open(os.path.join(app, 'bass.js')).read()
+    js = {k: float(v) for k, v in re.findall(r'const ([A-Z_]+) = (-?[\d.]+);', bj)}
+    for k in ('STALE_MS', 'SILENT_HOLD_MS', 'SILENT_DB', 'BEAT_HOLD_MS', 'ONSET_MS', 'ONSET_RISE', 'ONSET_MIN', 'ONSET_GAP_MS'):
+        ok(js.get(k) == float(getattr(B, k)), '%s as bass.js (%s vs %s)' % (k, js.get(k), getattr(B, k)))
+    tc = open(os.path.join(here, '..', '..', 'native', 'bass-tap', 'basstap.c')).read()
+    ok('lp_init(&d->f1, 150)' in tc and 'd->since_beat > 15' in tc and 'd->avg * 1.5' in tc and 'peak * 0.9985' in tc, 'the detector as basstap.c')
+else:
+    print('(not in the repo: the app\'s numbers not compared)')
 
 print('%d checks, %d failed' % (n, fails))
 sys.exit(1 if fails else 0)
