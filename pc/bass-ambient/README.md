@@ -34,7 +34,8 @@ Options (add them after `run.bat` in a terminal, e.g. `run.bat --monitors 2`):
 | `--monitors 2,3` | Glows only these monitors (default: every one but the main one) |
 | `--window` | Uses a window instead of whole monitors |
 | `--glow 783cff` / `--kick ff0000` | Sets the glow and kick colors as hex (default: the car's purple for both) |
-| `--speed 1`/`2`/`3` | Sets Slow, Normal or Fast, i.e. how far it dims between hits |
+| `--speed 1`/`2`/`3` | Sets Slow (default), Normal or Fast, i.e. how far it dims between hits |
+| `--smooth 200` | Fades between changes over this many ms (0 snaps; also a slider in the control window) |
 | `--bright 80` | Sets the brightness, 1–100 |
 | `--instant` | Turns off the car's timing (below) |
 | `--demo` | Plays a made-up 120 BPM beat instead of the PC's sound |

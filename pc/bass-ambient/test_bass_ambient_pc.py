@@ -156,5 +156,15 @@ if os.path.isdir(app):
 else:
     print('(not in the repo: the app\'s numbers not compared)')
 
+# the fade
+f = B.Fade(0)
+ok(f.step((255, 0, 0), 100, 0) == '#ff0000' and f.step((0, 0, 255), 100, 10) == '#0000ff', 'smooth 0: snaps')
+f = B.Fade(300)
+f.step((255, 255, 255), 0, 0)
+mid = f.step((255, 255, 255), 100, 100)
+end = f.step((255, 255, 255), 100, 400)
+ok(mid not in ('#000000', '#ffffff') and int(end[1:3], 16) >= 0xf8, 'smooth 300: part way at 100 ms (%s), there by 400 (%s)' % (mid, end))
+ok(B.Fade(0).step((255, 255, 255), 50, 0) == B.screen_color((255, 255, 255), 50), 'the fade gives the same values as screen_color')
+
 print('%d checks, %d failed' % (n, fails))
 sys.exit(1 if fails else 0)

@@ -292,6 +292,24 @@ class CarWrites:
         return len(self.writes) / 2.0
 
 
+class Fade:
+    """The screens glide to each new color over about ms (0: they snap, as a write lands), in light, not in values."""
+    def __init__(self, ms):
+        self.ms = ms
+        self.light = None
+        self.t = None
+
+    def step(self, rgb, bright, t):
+        want = [max(0, min(255, c)) / 255.0 * max(0.0, min(1.0, bright / 100.0)) for c in rgb]
+        if self.light is None or self.ms <= 0:
+            self.light = want
+        else:
+            a = 1 - math.exp(-max(0.0, t - self.t) / (self.ms / 3.0))   # ~95 % of the way in ms
+            self.light = [l + (w - l) * a for l, w in zip(self.light, want)]
+        self.t = t
+        return '#%02x%02x%02x' % tuple(int(round(255 * max(0.0, min(1.0, l)) ** (1 / 2.2))) for l in self.light)
+
+
 def screen_color(rgb, bright):
     """An LED's brightness is its light output; a monitor's value is not linear (sRGB, ~2.2): the value that gives
     that much light."""
@@ -457,12 +475,19 @@ def run(args):
                    command=set_timing, fg='#ddd', bg='#111', selectcolor='#333', activebackground='#111',
                    activeforeground='#fff', font=big).pack(anchor='w', padx=12, pady=(4, 10))
 
+    fade = Fade(args.smooth)
+    smooth = tk.IntVar(value=args.smooth)
+    tk.Label(root, text='Smoothness (fade between changes, ms)', font=big, fg='#ddd', bg='#111', anchor='w').pack(fill='x', padx=12)
+    tk.Scale(root, from_=0, to=600, resolution=25, orient='horizontal', variable=smooth, length=360, fg='#ddd', bg='#111',
+             highlightthickness=0, troughcolor='#333').pack(anchor='w', padx=12, pady=(0, 10))
+
     def frame():
         if stop.is_set():
             return
         t = now_ms()
         rgb, bright = car.tick(t)
-        col = screen_color(rgb, bright)
+        fade.ms = smooth.get()
+        col = fade.step(rgb, bright, t)
         for w in glows:
             w.configure(bg=col)
         s = bass.snapshot(t)
@@ -491,8 +516,9 @@ def main(argv=None):
     p.add_argument('--glow', type=parse_color, default=CAR_PURPLE, help='glow color, hex (default 783cff, the car\'s purple)')
     p.add_argument('--kick', type=parse_color, default=CAR_PURPLE, help='kick color, hex (default the same)')
     p.add_argument('--bright', type=int, default=100, help='brightness 1-100 (default 100)')
-    p.add_argument('--speed', type=int, choices=(1, 2, 3), default=2, help='1 Slow, 2 Normal, 3 Fast (how far it dims between hits)')
+    p.add_argument('--speed', type=int, choices=(1, 2, 3), default=1, help='1 Slow (default), 2 Normal, 3 Fast (how far it dims between hits)')
     p.add_argument('--write-ms', type=int, default=250, help='the car\'s time from one light write to the next (default 250: about 4 a second, measured)')
+    p.add_argument('--smooth', type=int, default=200, help='fade between changes, ms (default 200; 0: snap)')
     p.add_argument('--instant', action='store_true', help='no car timing')
     p.add_argument('--demo', action='store_true', help='a made-up beat instead of the PC\'s sound')
     args = p.parse_args(argv)
