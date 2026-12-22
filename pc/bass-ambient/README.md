@@ -5,7 +5,19 @@ plays (Spotify, YouTube, games: anything you hear). It's for trying the Bass loo
 
 The main monitor is left alone. It shows a small control window.
 
-## Run it (Windows)
+## Install it (Windows)
+
+Run `BassAmbientSetup-<version>.exe`. It installs for your Windows account only, so no administrator is needed. You
+get a Start menu entry, a desktop shortcut, and an uninstaller under Settings > Apps. Python comes bundled.
+
+Windows may warn about an unrecognized app the first time, because the installer isn't code-signed. Click "More
+info", then "Run anyway".
+
+To build the installer on Linux, run `sh pc/bass-ambient/build-installer.sh 1.0.0`. It needs Docker and `nsis`. It
+builds the program with Windows Python under Wine (PyInstaller), then the installer with NSIS, into
+`pc/bass-ambient/out/`.
+
+## Run it from source (Windows)
 
 1. Install Python 3 from [python.org](https://www.python.org/downloads/) if you don't have it. Leave "py launcher"
    ticked.
