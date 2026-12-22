@@ -46,6 +46,9 @@ Details:
 First test, parked with music playing: open Bass Ambient, Animations, **Bass**. The line next to the button says
 what it hears ("Bass NN%"), or why it hears nothing.
 
+To try the look on a Windows PC, run [pc/bass-ambient](pc/bass-ambient/README.md). It makes every monitor but the
+main one glow with the bass of whatever the PC plays, using the car's detection and timing.
+
 ## Tests
 
     node kit/tools/test_car_browser.js
